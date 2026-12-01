@@ -80,11 +80,23 @@ class DebloatTests(unittest.TestCase):
             'my_stock/priv-app/DCS',
             'my_stock/app/MSPService',
             'system_ext/app/LogTrialCommercial',
+            'my_stock/priv-app/KeKeMarket',
+            'my_stock/del-app/RMCommCN',
+            'system_ext/app/LogKit',
+            'system_ext/app/OTrace',
         ):
             self.assertIn(expected, manifest_text)
         # DRS hosts the com.oplus.framework.network.drs providers used by
         # system_server; removing it causes endless provider lookup errors.
-        self.assertNotIn('my_stock/priv-app/DRS', manifest_text)
+        # DeepThinker, MCS, Metis, and RomUpdate cause similar retry spam.
+        for keep_pkg in (
+            'my_stock/priv-app/DRS',
+            'system_ext/priv-app/DeepThinker',
+            'my_stock/app/MCS',
+            'my_stock/priv-app/Metis',
+            'my_stock/app/RomUpdate',
+        ):
+            self.assertNotIn(keep_pkg, manifest_text)
         keep_sys_ext = self.put('system_ext/app/PowerMonitor/PowerMonitor.apk')
         drop_sys_ext = self.put('system_ext/app/LogTrialCommercial/LogTrialCommercial.apk')
         self.run_debloat()
