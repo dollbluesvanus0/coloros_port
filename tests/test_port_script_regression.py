@@ -388,7 +388,14 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             sys_prop = img / 'system' / 'system' / 'build.prop'
             sys_prop.parent.mkdir(parents=True, exist_ok=True)
             sys_prop.write_text('dalvik.vm.usap_pool_enabled=false\n', encoding='utf-8')
+            ven_prop = img / 'vendor' / 'build.prop'
+            ven_prop.parent.mkdir(parents=True, exist_ok=True)
+            ven_prop.write_text('ro.surface_flinger.game_default_frame_rate_override=60\n', encoding='utf-8')
+            ven_def = img / 'vendor' / 'default.prop'
+            ven_def.write_text('debug.oplus.systrace_enhance=true\n', encoding='utf-8')
             (img / 'system_ext' / 'etc').mkdir(parents=True, exist_ok=True)
+            se_prop = img / 'system_ext' / 'etc' / 'build.prop'
+            se_prop.write_text('debug.oplus.systrace_enhance=true\n', encoding='utf-8')
             post_boot = img / 'vendor' / 'bin' / 'init.kernel.post_boot-taro.sh'
             post_boot.parent.mkdir(parents=True, exist_ok=True)
             post_boot.write_text(
@@ -406,9 +413,9 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
                 f'''
                 source "{FUNCTIONS_SH.as_posix()}" || exit 1
                 cd "{root.as_posix()}" || exit 1
-                _port::stage_rom_optimizations || exit 2
+                PORT_DISABLE_PROP_TOOL=true _port::stage_rom_optimizations || exit 2
                 # Idempotent second pass
-                _port::stage_rom_optimizations || exit 3
+                PORT_DISABLE_PROP_TOOL=true _port::stage_rom_optimizations || exit 3
                 '''
             )
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
@@ -420,8 +427,13 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             self.assertEqual(cam_ctx.count('com\\.oplus\\.camera\\.unit\\.sdk\\.xml'), 1)
 
             self.assertIn('dalvik.vm.usap_pool_enabled=true', sys_prop.read_text(encoding='utf-8'))
+            self.assertEqual(ven_prop.read_text(encoding='utf-8').strip(), 'ro.surface_flinger.game_default_frame_rate_override=120')
+            self.assertEqual(ven_def.read_text(encoding='utf-8').strip(), 'debug.oplus.systrace_enhance=false')
+            self.assertEqual(se_prop.read_text(encoding='utf-8').strip(), 'debug.oplus.systrace_enhance=false')
             rc_text = (img / 'system_ext' / 'etc' / 'init' / 'coloros_port_tuning.rc').read_text(encoding='utf-8')
-            self.assertIn('write /proc/sys/vm/swappiness 80', rc_text)
+            self.assertIn('write /dev/memcg/apps/memory.swappiness 60', rc_text)
+            self.assertIn('write /dev/memcg/system/memory.swappiness 50', rc_text)
+            self.assertIn('write /proc/sys/vm/swappiness 60', rc_text)
             self.assertIn('write /sys/block/dm-0/queue/read_ahead_kb 128', rc_text)
             se_ctx = (cfg / 'system_ext_file_contexts').read_text(encoding='utf-8')
             self.assertEqual(se_ctx.count('coloros_port_tuning\\.rc'), 1)
@@ -1209,6 +1221,85 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             )
             self.assertEqual(res_keep_qvirt.returncode, 0, res_keep_qvirt.stdout + res_keep_qvirt.stderr)
             self.assertEqual(target_rc.read_text(encoding='utf-8'), target_rc_orig)
+
+    def test_purge_stale_oat_and_nandswap_prop_defaults(self):
+        port_text = PORT_SH.read_text(encoding='utf-8')
+        self.assertIn('persist.sys.oplus.nandswap=false', port_text)
+        self.assertIn('add_prop_v2 "persist.sys.oplus.nandswap" "false"', port_text)
+        self.assertNotIn('window_animation_scale', port_text)
+        self.assertNotIn('transition_animation_scale', port_text)
+        self.assertNotIn('animator_duration_scale', port_text)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            img = root / 'build' / 'portrom' / 'images'
+            cache = root / 'cache'
+            cache.mkdir(parents=True, exist_ok=True)
+
+            # 1. Single APK dir (SystemUI): entire oat dir must be removed.
+            sysui_dir = img / 'system_ext' / 'priv-app' / 'SystemUI'
+            (sysui_dir / 'oat' / 'arm64').mkdir(parents=True, exist_ok=True)
+            sysui_apk = sysui_dir / 'SystemUI.apk'
+            sysui_apk.write_bytes(b'old-apk')
+            for ext in ('art', 'odex', 'vdex'):
+                (sysui_dir / 'oat' / 'arm64' / f'SystemUI.{ext}').write_bytes(b'stale')
+            patched_sysui = cache / 'SystemUI.apk'
+            patched_sysui.write_bytes(b'patched-apk')
+
+            # 2. Framework JAR dir (services.jar): only services.* oat files removed; boot/other preserved.
+            fw_dir = img / 'system' / 'system' / 'framework'
+            (fw_dir / 'oat' / 'arm64').mkdir(parents=True, exist_ok=True)
+            services_jar = fw_dir / 'services.jar'
+            services_jar.write_bytes(b'old-jar')
+            for fname in (
+                'services.art', 'services.art.fsv_meta',
+                'services.odex', 'services.odex.fsv_meta',
+                'services.vdex', 'services.vdex.fsv_meta',
+                'boot.art', 'other.odex',
+            ):
+                (fw_dir / 'oat' / 'arm64' / fname).write_bytes(b'oat')
+            patched_services = cache / 'services.jar'
+            patched_services.write_bytes(b'patched-jar')
+
+            # 3. Shared APK dir with two APKs: only target APK oat files removed.
+            shared_dir = img / 'product' / 'app' / 'Shared'
+            (shared_dir / 'oat' / 'arm64').mkdir(parents=True, exist_ok=True)
+            foo_apk = shared_dir / 'Foo.apk'
+            bar_apk = shared_dir / 'Bar.apk'
+            foo_apk.write_bytes(b'old-foo')
+            bar_apk.write_bytes(b'bar')
+            (shared_dir / 'oat' / 'arm64' / 'Foo.odex').write_bytes(b'stale-foo')
+            (shared_dir / 'oat' / 'arm64' / 'Bar.odex').write_bytes(b'keep-bar')
+            patched_foo = cache / 'Foo.apk'
+            patched_foo.write_bytes(b'new-foo')
+
+            res = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                _port::install_patched_artifact copy "{patched_sysui.as_posix()}" "{sysui_apk.as_posix()}" || exit 2
+                _port::install_patched_artifact copy "{patched_services.as_posix()}" "{services_jar.as_posix()}" || exit 3
+                _port::install_patched_artifact move "{patched_foo.as_posix()}" "{foo_apk.as_posix()}" || exit 4
+                '''
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+            self.assertEqual(sysui_apk.read_bytes(), b'patched-apk')
+            self.assertFalse((sysui_dir / 'oat').exists())
+
+            self.assertEqual(services_jar.read_bytes(), b'patched-jar')
+            for fname in (
+                'services.art', 'services.art.fsv_meta',
+                'services.odex', 'services.odex.fsv_meta',
+                'services.vdex', 'services.vdex.fsv_meta',
+            ):
+                self.assertFalse((fw_dir / 'oat' / 'arm64' / fname).exists())
+            self.assertTrue((fw_dir / 'oat' / 'arm64' / 'boot.art').exists())
+            self.assertTrue((fw_dir / 'oat' / 'arm64' / 'other.odex').exists())
+
+            self.assertEqual(foo_apk.read_bytes(), b'new-foo')
+            self.assertFalse(patched_foo.exists())
+            self.assertFalse((shared_dir / 'oat' / 'arm64' / 'Foo.odex').exists())
+            self.assertTrue((shared_dir / 'oat' / 'arm64' / 'Bar.odex').exists())
 
 
 if __name__ == '__main__':

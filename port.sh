@@ -1086,12 +1086,15 @@ if [[ ${port_android_version} -ge 15 ]]; then
     fi
 fi
 
-# Keep the frame-rate override idempotent.  Re-running a partially completed
-# port must not grow build.prop indefinitely.
-grep -qF 'ro.surface_flinger.game_default_frame_rate_override=120' \
-    build/portrom/images/vendor/default.prop 2>/dev/null || \
+# Keep the frame-rate override idempotent without leaving a duplicate 60Hz line.
+if grep -q '^ro\.surface_flinger\.game_default_frame_rate_override=' \
+    build/portrom/images/vendor/default.prop 2>/dev/null; then
+    sed -i 's|^ro\.surface_flinger\.game_default_frame_rate_override=.*|ro.surface_flinger.game_default_frame_rate_override=120|' \
+        build/portrom/images/vendor/default.prop
+else
     echo 'ro.surface_flinger.game_default_frame_rate_override=120' >> \
         build/portrom/images/vendor/default.prop
+fi
 
 if [[ $port_android_version == 16 || $port_android_version == 17 ]] && [[ $base_android_version -lt 15 ]] ;then
     # workaround fix AI Eraser
@@ -1502,6 +1505,7 @@ EOF
     printf 'ro.audio.voiplog.on=false\n'
     printf 'persist.device_config.runtime_native_boot.iorap_perfetto_enable=false\n'
     printf 'ro.oplus.osense.uaf_vip_binder_enable=true\n'
+    printf 'persist.sys.oplus.nandswap=false\n'
     if [[ "$portIsOOS" == "true" ]]; then
         printf 'comment-force ro.oplus.camera.quickshare.support\n'
     fi
@@ -1554,6 +1558,7 @@ if [[ ${_prop_batch_v2_rc} -eq 127 ]]; then
     add_prop_v2 "ro.audio.voiplog.on" "false"
     add_prop_v2 "persist.device_config.runtime_native_boot.iorap_perfetto_enable" "false"
     add_prop_v2 "ro.oplus.osense.uaf_vip_binder_enable" "true"
+    add_prop_v2 "persist.sys.oplus.nandswap" "false"
     if [[ $portIsOOS == "true" ]];then
         remove_prop_v2 "ro.oplus.camera.quickshare.support" force
     fi
