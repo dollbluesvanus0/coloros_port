@@ -695,6 +695,41 @@ apk_decode() {
     normalize_decode_layout "${output_dir}"
 }
 
+_port::purge_stale_oat() {
+    local target_file="$1"
+    [[ -n "${target_file}" ]] || return 0
+    local target_dir oat_dir base_name stem
+    target_dir="$(dirname -- "${target_file}")"
+    oat_dir="${target_dir}/oat"
+    [[ -d "${oat_dir}" ]] || return 0
+
+    base_name="$(basename -- "${target_file}")"
+    stem="${base_name%.*}"
+
+    if [[ "${base_name}" == *.apk ]]; then
+        local other_apk
+        other_apk="$(find "${target_dir}" -maxdepth 1 -type f -name '*.apk' ! -name "${base_name}" -print -quit 2>/dev/null)"
+        if [[ -z "${other_apk}" ]]; then
+            rm -rf -- "${oat_dir}"
+            return 0
+        fi
+    fi
+
+    find "${oat_dir}" -type f -name "${stem}.*" -delete 2>/dev/null || true
+    find "${oat_dir}" -depth -type d -empty -delete 2>/dev/null || true
+}
+
+_port::install_patched_artifact() {
+    local mode="$1"
+    local src="$2"
+    local dst="$3"
+    case "${mode}" in
+        move) mv -f -- "${src}" "${dst}" || return 1 ;;
+        copy|*) cp -p -- "${src}" "${dst}" || return 1 ;;
+    esac
+    _port::purge_stale_oat "${dst}"
+}
+
 apk_build() {
     local input_dir="$1"
     local output_file="$2"
@@ -748,6 +783,10 @@ apk_build() {
             _port::run_apkeditor bin/apktool/APKEditor.jar b -f -i "${input_dir}" -o "${output_file}" "${args[@]}" || return 1
             ;;
     esac
+
+    if [[ "${output_file}" == */build/portrom/images/* || "${output_file}" == build/portrom/images/* ]]; then
+        _port::purge_stale_oat "${output_file}"
+    fi
 }
 
 
@@ -4174,12 +4213,39 @@ PY
         "Checked/normalized Apollo backlight PCC tables to prevent low-brightness unlock black screen"
 }
 
+_port::enforce_perf_props() {
+    local image_root="$1"
+    local prop_name
+    for prop_name in build.prop default.prop; do
+        run_prop_tool batch-dir --dir "${image_root}" --name "${prop_name}" --stdin <<'EOF'
+set-existing ro.surface_flinger.game_default_frame_rate_override=120
+set-existing debug.oplus.systrace_enhance=false
+EOF
+        local rc=$?
+        if [[ ${rc} -eq 127 ]]; then
+            local pf
+            while IFS= read -r -d '' pf; do
+                sed -i -E \
+                    -e 's|^ro\.surface_flinger\.game_default_frame_rate_override=.*|ro.surface_flinger.game_default_frame_rate_override=120|' \
+                    -e 's|^debug\.oplus\.systrace_enhance=.*|debug.oplus.systrace_enhance=false|' \
+                    "${pf}" || return 1
+            done < <(find "${image_root}" -type f -name "${prop_name}" -print0 2>/dev/null)
+        elif [[ ${rc} -ne 0 ]]; then
+            return "${rc}"
+        fi
+    done
+}
+
 _port::stage_rom_optimizations() {
     local image_root="build/portrom/images"
     [[ -d "${image_root}" ]] || return 0
 
     # Ensure OplusCamera's shared library XML is declared whenever its JAR exists.
     ensure_oplus_camera_unit_sdk_permission || return 1
+
+    # Ensure higher-priority partition props (system/vendor build.prop, default.prop)
+    # cannot override our 120Hz game frame-rate default or systrace disablement.
+    _port::enforce_perf_props "${image_root}" || return 1
 
     # Match Oplus USAP intent in system build.prop to avoid disabled USAP pool.
     local sys_prop="${image_root}/system/system/build.prop"
@@ -4202,9 +4268,9 @@ _port::stage_rom_optimizations() {
         cat <<'EOF' > "${rc_file}"
 # ColorOS Port runtime VM and device-mapper readahead tuning
 on property:sys.boot_completed=1
-    write /dev/memcg/apps/memory.swappiness 80
-    write /dev/memcg/system/memory.swappiness 60
-    write /proc/sys/vm/swappiness 80
+    write /dev/memcg/apps/memory.swappiness 60
+    write /dev/memcg/system/memory.swappiness 50
+    write /proc/sys/vm/swappiness 60
     write /proc/sys/vm/vfs_cache_pressure 80
     write /proc/sys/vm/page-cluster 0
     write /sys/block/dm-0/queue/read_ahead_kb 128
@@ -5051,7 +5117,7 @@ _port::patch_apk_services() {
     fi
     if [[ -f "${cache_file}" ]]; then
         blue "复制已经处理过的services.jar"
-        cp -rf -- "${cache_file}" "${target}" || return 1
+        _port::install_patched_artifact copy "${cache_file}" "${target}" || return 1
         return 0
     fi
     rm -rf -- "${tmp_sub}"
@@ -5063,7 +5129,7 @@ _port::patch_apk_services() {
        unzip -tq "${cache_file}.new.jar" >/dev/null 2>&1; then
         blue "使用 dex-patcher 直接修补 services.jar" "Patched services.jar via dex-patcher"
         mv -f -- "${cache_file}.new.jar" "${cache_file}" || return 1
-        cp -rf -- "${cache_file}" "${target}" || return 1
+        _port::install_patched_artifact copy "${cache_file}" "${target}" || return 1
         return 0
     fi
     rm -f -- "${cache_file}.new.jar"
@@ -5109,7 +5175,7 @@ _port::patch_apk_services() {
     done < <(find "${tmp_sub}/services/" -type f -name "ReconcilePackageUtils.smali")
 
     _port::run_apkeditor bin/apktool/APKEditor.jar b -f -i "${tmp_sub}/services" -o "${cache_file}" || return 1
-    cp -rf -- "${cache_file}" "${target}" || return 1
+    _port::install_patched_artifact copy "${cache_file}" "${target}" || return 1
 }
 
 _port::patch_apk_framework() {
@@ -5124,7 +5190,7 @@ _port::patch_apk_framework() {
     fi
     if [[ -f "${cache_file}" ]]; then
         blue "复制已经处理过的framework.jar"
-        cp -rf -- "${cache_file}" "${target}" || return 1
+        _port::install_patched_artifact copy "${cache_file}" "${target}" || return 1
         return 0
     fi
     rm -rf -- "${tmp_sub}"
@@ -5137,7 +5203,7 @@ _port::patch_apk_framework() {
        unzip -tq "${cache_file}.new.jar" >/dev/null 2>&1; then
         blue "应用 APK Protection 补丁到 framework.jar (dex-patcher)" "Applying APK Protection patch to framework.jar (dex-patcher)"
         mv -f -- "${cache_file}.new.jar" "${cache_file}" || return 1
-        cp -rf -- "${cache_file}" "${target}" || return 1
+        _port::install_patched_artifact copy "${cache_file}" "${target}" || return 1
         return 0
     fi
     rm -f -- "${cache_file}.new.jar"
@@ -5159,7 +5225,7 @@ _port::patch_apk_framework() {
     blue "应用 APK Protection 补丁到 framework.jar" "Applying APK Protection patch to framework.jar"
     run_patch_apk_protection "${tmp_sub}/framework" || return 1
     _port::run_apkeditor bin/apktool/APKEditor.jar b -f -i "${tmp_sub}/framework" -o "${cache_file}" || return 1
-    cp -rf -- "${cache_file}" "${target}" || return 1
+    _port::install_patched_artifact copy "${cache_file}" "${target}" || return 1
 }
 
 _port::patch_apk_oplus_services() {
@@ -5178,7 +5244,7 @@ _port::patch_apk_oplus_services() {
     fi
     [[ -f "${targetOplusService}" ]] || return 0
     if [[ -f "${oplus_service_cache}" ]]; then
-        cp -p -- "${oplus_service_cache}" "${targetOplusService}" || return 1
+        _port::install_patched_artifact copy "${oplus_service_cache}" "${targetOplusService}" || return 1
         return 0
     fi
 
@@ -5194,7 +5260,7 @@ _port::patch_apk_oplus_services() {
         --output "${oplus_service_cache}.new.jar" "${dex_batch_args[@]}" && \
        unzip -tq "${oplus_service_cache}.new.jar" >/dev/null 2>&1; then
         mv -f -- "${oplus_service_cache}.new.jar" "${oplus_service_cache}" || return 1
-        cp -p -- "${oplus_service_cache}" "${targetOplusService}" || return 1
+        _port::install_patched_artifact copy "${oplus_service_cache}" "${targetOplusService}" || return 1
         return 0
     fi
     rm -f -- "${oplus_service_cache}.new.jar"
@@ -5211,7 +5277,7 @@ _port::patch_apk_oplus_services() {
     _port::run_apkeditor bin/apktool/APKEditor.jar b -f -i "${tmp_sub}/OplusService" -o "${oplus_service_cache}.new.jar" || return 1
     unzip -tq "${oplus_service_cache}.new.jar" >/dev/null 2>&1 || return 1
     mv -f -- "${oplus_service_cache}.new.jar" "${oplus_service_cache}" || return 1
-    cp -p -- "${oplus_service_cache}" "${targetOplusService}" || return 1
+    _port::install_patched_artifact copy "${oplus_service_cache}" "${targetOplusService}" || return 1
 }
 
 _port::patch_apk_HeyTapSpeechAssist() {
@@ -5233,7 +5299,7 @@ _port::patch_apk_HeyTapSpeechAssist() {
 
     if [[ -f "${cache_file}" ]]; then
         blue "复制已经处理过的HeyTapSpeechAssist.apk"
-        cp -p -- "${cache_file}" "${targetAICallAssistant}" || return 1
+        _port::install_patched_artifact copy "${cache_file}" "${targetAICallAssistant}" || return 1
         return 0
     fi
 
@@ -5249,7 +5315,7 @@ _port::patch_apk_HeyTapSpeechAssist() {
        unzip -tq "${cache_file}.new.apk" >/dev/null 2>&1; then
         blue "使用 dex-patcher 直接修补 HeyTapSpeechAssist.apk" "Patched HeyTapSpeechAssist.apk via dex-patcher"
         mv -f -- "${cache_file}.new.apk" "${cache_file}" || return 1
-        cp -p -- "${cache_file}" "${targetAICallAssistant}" || return 1
+        _port::install_patched_artifact copy "${cache_file}" "${targetAICallAssistant}" || return 1
         return 0
     fi
     rm -f -- "${cache_file}.new.apk"
@@ -5267,7 +5333,7 @@ _port::patch_apk_HeyTapSpeechAssist() {
         sed -i 's/sget-object \([vp][0-9]\+\), Landroid\/os\/Build;->MODEL:Ljava\/lang\/String;/const-string \1, "PLG110"/g' {} +
     apk_build "${tmp_sub}/HeyTapSpeechAssist" "${cache_file}" \
         --artifact HeyTapSpeechAssist.apk "${fw_args[@]}" || return 1
-    cp -p -- "${cache_file}" "${targetAICallAssistant}" || return 1
+    _port::install_patched_artifact copy "${cache_file}" "${targetAICallAssistant}" || return 1
 }
 
 _port::patch_apk_AIUnit() {
@@ -5283,7 +5349,7 @@ _port::patch_apk_AIUnit() {
     fi
     if [[ -f "${cache_file}" ]]; then
         blue "复制已经处理过的AIUnit.apk"
-        cp -p -- "${cache_file}" "${targetAIUnit}" || return 1
+        _port::install_patched_artifact copy "${cache_file}" "${targetAIUnit}" || return 1
         return 0
     fi
     [[ -f "${targetAIUnit}" ]] || return 0
@@ -5332,7 +5398,7 @@ _port::patch_apk_AIUnit() {
         ' "${unit_config_list}" > "${unit_config_list}.bak" && mv -f -- "${unit_config_list}.bak" "${unit_config_list}" || return 1
     fi
     apk_build "${tmp_sub}/AIUnit" "${cache_file}" --artifact AIUnit.apk "${fw_args[@]}" || return 1
-    cp -p -- "${cache_file}" "${targetAIUnit}" || return 1
+    _port::install_patched_artifact copy "${cache_file}" "${targetAIUnit}" || return 1
 }
 
 _port::patch_apk_OppoGallery2() {
@@ -5345,7 +5411,7 @@ _port::patch_apk_OppoGallery2() {
     [[ -f "${targetGallery}" ]] || return 0
     if [[ -f "${cache_file}" ]]; then
         blue "复制已经处理过的OppoGallery2"
-        cp -rf -- "${cache_file}" "${targetGallery}" || return 1
+        _port::install_patched_artifact copy "${cache_file}" "${targetGallery}" || return 1
         return 0
     fi
 
@@ -5359,7 +5425,7 @@ _port::patch_apk_OppoGallery2() {
        unzip -tq "${cache_file}.new.apk" >/dev/null 2>&1; then
         blue "使用 dex-patcher 直接修补 OppoGallery2.apk" "Patched OppoGallery2.apk via dex-patcher"
         mv -f -- "${cache_file}.new.apk" "${cache_file}" || return 1
-        cp -p -- "${cache_file}" "${targetGallery}" || return 1
+        _port::install_patched_artifact copy "${cache_file}" "${targetGallery}" || return 1
         return 0
     fi
     rm -f -- "${cache_file}.new.apk"
@@ -5369,7 +5435,7 @@ _port::patch_apk_OppoGallery2() {
     apk_decode "${targetGallery}" "${tmp_sub}/Gallery" --artifact OppoGallery2.apk "${fw_args[@]}" || return 1
     run_patchmethod_v2 -d "${tmp_sub}/Gallery" -k 'const-string.*"ro.product.first_api_level"' -hook '     const/16 reg, 0x22' || return 1
     apk_build "${tmp_sub}/Gallery" "${cache_file}" --artifact OppoGallery2.apk "${fw_args[@]}" || return 1
-    cp -p -- "${cache_file}" "${targetGallery}" || return 1
+    _port::install_patched_artifact copy "${cache_file}" "${targetGallery}" || return 1
 }
 
 _port::patch_apk_Battery() {
@@ -5382,7 +5448,7 @@ _port::patch_apk_Battery() {
     [[ -f "${targetBattery}" ]] || return 0
     if [[ -f "${cache_file}" ]]; then
         blue "复制已经处理过的Battery"
-        cp -rf -- "${cache_file}" "${targetBattery}" || return 1
+        _port::install_patched_artifact copy "${cache_file}" "${targetBattery}" || return 1
         return 0
     fi
 
@@ -5399,7 +5465,7 @@ _port::patch_apk_Battery() {
     if [[ -n "${battery_apk_method}" ]]; then
         run_patchmethod_v2 -d "${tmp_sub}/Battery/" -k getUIsohValue -m devices/common/patch_battery_soh.txt || return 1
         apk_build "${tmp_sub}/Battery" "${cache_file}" --artifact Battery.apk "${fw_args[@]}" || return 1
-        cp -p -- "${cache_file}" "${targetBattery}" || return 1
+        _port::install_patched_artifact copy "${cache_file}" "${targetBattery}" || return 1
     else
         yellow "Battery.apk 未包含 getUIsohValue，跳过应用层 SOH patch" \
             "Battery.apk has no getUIsohValue; skipping app-level SOH patch"
@@ -5446,7 +5512,7 @@ _port::patch_apk_OplusLauncher() {
         --method "getFirstApiLevel" --return-int 34 --require && \
        unzip -tq "${tmp_sub}/OplusLauncher.apk.new" >/dev/null 2>&1; then
         blue "使用 dex-patcher 直接修补 OplusLauncher.apk" "Patched OplusLauncher.apk via dex-patcher"
-        mv -f -- "${tmp_sub}/OplusLauncher.apk.new" "${targetOplusLauncher}" || return 1
+        _port::install_patched_artifact move "${tmp_sub}/OplusLauncher.apk.new" "${targetOplusLauncher}" || return 1
         return 0
     fi
     rm -f -- "${tmp_sub}/OplusLauncher.apk.new"
@@ -5472,7 +5538,7 @@ _port::patch_apk_SystemUI() {
     [[ -f "${targetSystemUI}" ]] || return 0
     if [[ -f "${cache_file}" ]]; then
         blue "复制已经处理过的SystemUI.apk"
-        cp -rf -- "${cache_file}" "${targetSystemUI}" || return 1
+        _port::install_patched_artifact copy "${cache_file}" "${targetSystemUI}" || return 1
         return 0
     fi
 
@@ -5518,7 +5584,7 @@ _port::patch_apk_SystemUI() {
     done < <(find "${tmp_sub}/SystemUI" -name "styles.xml")
 
     apk_build "${tmp_sub}/SystemUI" "${cache_file}" --artifact SystemUI.apk "${fw_args[@]}" || return 1
-    cp -p -- "${cache_file}" "${targetSystemUI}" || return 1
+    _port::install_patched_artifact copy "${cache_file}" "${targetSystemUI}" || return 1
 }
 
 _port::patch_apk_Aod() {
@@ -5542,7 +5608,7 @@ _port::patch_apk_Aod() {
         --output "${tmp_sub}/Aod.apk.new" "${batch_args[@]}" && \
        unzip -tq "${tmp_sub}/Aod.apk.new" >/dev/null 2>&1; then
         blue "使用 dex-patcher 直接修补 Aod.apk" "Patched Aod.apk via dex-patcher"
-        mv -f -- "${tmp_sub}/Aod.apk.new" "${targetAOD}" || return 1
+        _port::install_patched_artifact move "${tmp_sub}/Aod.apk.new" "${targetAOD}" || return 1
         return 0
     fi
     rm -f -- "${tmp_sub}/Aod.apk.new"
@@ -5587,7 +5653,7 @@ _port::patch_apk_Wallpapers() {
        unzip -tq "${cache_file}.new.apk" >/dev/null 2>&1; then
         blue "使用 dex-patcher 直接修补 Wallpapers.apk" "Patched Wallpapers.apk via dex-patcher"
         mv -f -- "${cache_file}.new.apk" "${cache_file}" || return 1
-        cp -p -- "${cache_file}" "${targetWallpapers}" || return 1
+        _port::install_patched_artifact copy "${cache_file}" "${targetWallpapers}" || return 1
         return 0
     fi
     rm -f -- "${cache_file}.new.apk"
@@ -5602,7 +5668,7 @@ _port::patch_apk_Wallpapers() {
         run_patch_inspiration_aod_gate "${targetWallpapersGateSmali}" || return 1
         apk_build "${tmp_sub}/Wallpapers" "${cache_file}" \
             --backend apktool --artifact Wallpapers.apk --copy-original "${fw_args[@]}" || return 1
-        cp -p -- "${cache_file}" "${targetWallpapers}" || return 1
+        _port::install_patched_artifact copy "${cache_file}" "${targetWallpapers}" || return 1
     else
         yellow "Wallpapers.apk 未找到可识别的灵感AOD门控，保留原文件" \
             "Wallpapers.apk has no recognizable inspiration-AOD gate; keeping its original logic"
