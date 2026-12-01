@@ -4213,6 +4213,25 @@ PY
         "Checked/normalized Apollo backlight PCC tables to prevent low-brightness unlock black screen"
 }
 
+_port::register_system_ext_entry() {
+    local image_root="$1"
+    local rel_path="$2"
+    local se_label="$3"
+    local uid="${4:-0}"
+    local gid="${5:-0}"
+    local mode="${6:-0644}"
+    local se_contexts="${image_root}/config/system_ext_file_contexts"
+    local se_fs_config="${image_root}/config/system_ext_fs_config"
+    local escaped_fc="/${rel_path//./\\.}"
+
+    if [[ -f "${se_contexts}" ]] && ! grep -qF "${escaped_fc} " "${se_contexts}"; then
+        printf '%s %s\n' "${escaped_fc}" "${se_label}" >> "${se_contexts}"
+    fi
+    if [[ -f "${se_fs_config}" ]] && ! grep -qF "${rel_path} " "${se_fs_config}"; then
+        printf '%s %s %s %s\n' "${rel_path}" "${uid}" "${gid}" "${mode}" >> "${se_fs_config}"
+    fi
+}
+
 _port::enforce_perf_props() {
     local image_root="$1"
     local prop_name
@@ -4295,15 +4314,9 @@ on property:sys.boot_completed=1
 EOF
         chmod 0644 "${rc_file}" 2>/dev/null || true
 
-        local se_contexts="${image_root}/config/system_ext_file_contexts"
-        local se_fs_config="${image_root}/config/system_ext_fs_config"
-        if [[ -f "${se_contexts}" ]] && ! grep -qF '/system_ext/etc/init/coloros_port_tuning\.rc' "${se_contexts}"; then
-            printf '%s u:object_r:system_file:s0\n' \
-                '/system_ext/etc/init/coloros_port_tuning\.rc' >> "${se_contexts}"
-        fi
-        if [[ -f "${se_fs_config}" ]] && ! grep -qF 'system_ext/etc/init/coloros_port_tuning.rc' "${se_fs_config}"; then
-            printf '%s 0 0 0644\n' 'system_ext/etc/init/coloros_port_tuning.rc' >> "${se_fs_config}"
-        fi
+        _port::register_system_ext_entry "${image_root}" \
+            "system_ext/etc/init/coloros_port_tuning.rc" \
+            "u:object_r:system_file:s0" 0 0 0644
     fi
 
     # Reduce excessive 512KB/1024KB readahead and BFQ overhead on UFS/userdata
@@ -4737,8 +4750,64 @@ _port::install_preinstalled_apps() {
             fi
         fi
         _port::install_apk_to_partition "${ksu_apk}" "KernelSU" "product/app" || return 1
+        _port::stage_kernelsu_data_installer "${image_root}" "true" || return 1
         green "已预装 KernelSU 管理器" "Preinstalled KernelSU Manager"
+    else
+        _port::stage_kernelsu_data_installer "${image_root}" "false" || return 1
     fi
+}
+
+_port::stage_kernelsu_data_installer() {
+    local image_root="$1"
+    local enabled="${2:-false}"
+    local sh_rel="system_ext/bin/coloros_port_ksu_install.sh"
+    local rc_rel="system_ext/etc/init/coloros_port_ksu_install.rc"
+    local sh_file="${image_root}/${sh_rel}"
+    local rc_file="${image_root}/${rc_rel}"
+
+    if [[ "${enabled}" != "true" ]]; then
+        rm -f -- "${sh_file}" "${rc_file}"
+        return 0
+    fi
+    [[ -d "${image_root}/system_ext/etc" ]] || return 0
+
+    mkdir -p "$(dirname "${sh_file}")" "$(dirname "${rc_file}")" || return 1
+    cat <<'EOF' > "${sh_file}"
+#!/system/bin/sh
+# Ensure KernelSU Manager lives under /data/app/<pkg>-*/base.apk so
+# KernelSU throne_tracker can locate and authenticate it automatically.
+KSU_APK="/product/app/KernelSU/KernelSU.apk"
+[ -f "${KSU_APK}" ] || exit 0
+
+case "$(/system/bin/pm path me.weishu.kernelsu 2>/dev/null)" in
+    *:/data/app/*) exit 0 ;;
+esac
+
+for _attempt in 1 2 3; do
+    if /system/bin/pm install -r -d "${KSU_APK}" >/dev/null 2>&1; then
+        exit 0
+    fi
+    sleep 3
+done
+EOF
+    chmod 0755 "${sh_file}" 2>/dev/null || true
+
+    cat <<'EOF' > "${rc_file}"
+service coloros_port_ksu_install /system/bin/sh /system_ext/bin/coloros_port_ksu_install.sh
+    class late_start
+    user shell
+    group shell
+    seclabel u:r:shell:s0
+    disabled
+    oneshot
+
+on property:sys.boot_completed=1 && property:sys.user.0.ce_available=true
+    start coloros_port_ksu_install
+EOF
+    chmod 0644 "${rc_file}" 2>/dev/null || true
+
+    _port::register_system_ext_entry "${image_root}" "${sh_rel}" "u:object_r:system_file:s0" 0 2000 0755
+    _port::register_system_ext_entry "${image_root}" "${rc_rel}" "u:object_r:system_file:s0" 0 0 0644
 }
 _port::stage_patch_teesim() {
     local src="devices/common/oplus_identity_teesim"

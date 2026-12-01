@@ -499,6 +499,11 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             root = Path(td)
             port = root / 'build' / 'portrom' / 'images'
             (port / 'product').mkdir(parents=True, exist_ok=True)
+            (port / 'system_ext' / 'etc').mkdir(parents=True, exist_ok=True)
+            cfg = port / 'config'
+            cfg.mkdir(parents=True, exist_ok=True)
+            (cfg / 'system_ext_file_contexts').write_text('', encoding='utf-8')
+            (cfg / 'system_ext_fs_config').write_text('', encoding='utf-8')
             (port / 'my_product' / 'priv-app' / 'GooglePlayServicesUpdater').mkdir(parents=True, exist_ok=True)
             (port / 'my_product' / 'priv-app' / 'GooglePlayServicesUpdater' / 'GooglePlayServicesUpdater.apk').write_bytes(b'stub')
             cn_gms = port / 'my_product' / 'etc' / 'permissions' / 'oplus_google_cn_gms_features.xml'
@@ -525,6 +530,8 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
                 source "{FUNCTIONS_SH.as_posix()}" || exit 1
                 cd "{root.as_posix()}" || exit 1
                 _port::install_preinstalled_apps || exit 2
+                # Idempotent second pass
+                _port::install_preinstalled_apps || exit 3
                 '''
             )
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
@@ -539,6 +546,31 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             self.assertIn('com.android.vending', priv_xml.read_text(encoding='utf-8'))
             self.assertTrue((port / 'product' / 'app' / 'KernelSU' / 'KernelSU.apk').is_file())
             self.assertEqual((port / 'product' / 'app' / 'KernelSU' / 'lib' / 'arm64' / 'libksud.so').read_bytes(), b'elf-so')
+
+            ksu_sh = port / 'system_ext' / 'bin' / 'coloros_port_ksu_install.sh'
+            ksu_rc = port / 'system_ext' / 'etc' / 'init' / 'coloros_port_ksu_install.rc'
+            self.assertTrue(ksu_sh.is_file())
+            self.assertTrue(ksu_rc.is_file())
+            self.assertIn('pm install -r -d "${KSU_APK}"', ksu_sh.read_text(encoding='utf-8'))
+            self.assertIn('seclabel u:r:shell:s0', ksu_rc.read_text(encoding='utf-8'))
+            self.assertIn('property:sys.user.0.ce_available=true', ksu_rc.read_text(encoding='utf-8'))
+            se_ctx = (cfg / 'system_ext_file_contexts').read_text(encoding='utf-8')
+            se_fs = (cfg / 'system_ext_fs_config').read_text(encoding='utf-8')
+            self.assertEqual(se_ctx.count('coloros_port_ksu_install\\.sh'), 1)
+            self.assertEqual(se_ctx.count('coloros_port_ksu_install\\.rc'), 1)
+            self.assertEqual(se_fs.count('system_ext/bin/coloros_port_ksu_install.sh 0 2000 0755'), 1)
+            self.assertEqual(se_fs.count('system_ext/etc/init/coloros_port_ksu_install.rc 0 0 0644'), 1)
+
+            res_off = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                cd "{root.as_posix()}" || exit 1
+                PORT_INSTALL_VIA=false PORT_INSTALL_PLAY_STORE=false PORT_INSTALL_KERNELSU=false _port::install_preinstalled_apps || exit 2
+                '''
+            )
+            self.assertEqual(res_off.returncode, 0, res_off.stdout + res_off.stderr)
+            self.assertFalse(ksu_sh.exists())
+            self.assertFalse(ksu_rc.exists())
 
     def test_download_valid_apk_passes_output_flag_before_double_dash(self):
         with tempfile.TemporaryDirectory() as td:
