@@ -435,10 +435,39 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             self.assertIn('write /dev/memcg/system/memory.swappiness 50', rc_text)
             self.assertIn('write /proc/sys/vm/swappiness 60', rc_text)
             self.assertIn('write /sys/block/dm-0/queue/read_ahead_kb 128', rc_text)
+
+            ui_sh = img / 'system_ext' / 'bin' / 'coloros_port_ui_dexopt.sh'
+            ui_rc = img / 'system_ext' / 'etc' / 'init' / 'coloros_port_ui_dexopt.rc'
+            self.assertTrue(ui_sh.is_file())
+            self.assertTrue(ui_rc.is_file())
+            self.assertIn('com.android.systemui', ui_sh.read_text(encoding='utf-8'))
+            self.assertIn('seclabel u:r:shell:s0', ui_rc.read_text(encoding='utf-8'))
+
             se_ctx = (cfg / 'system_ext_file_contexts').read_text(encoding='utf-8')
             self.assertEqual(se_ctx.count('coloros_port_tuning\\.rc'), 1)
+            self.assertEqual(se_ctx.count('coloros_port_ui_dexopt\\.sh'), 1)
+            self.assertEqual(se_ctx.count('coloros_port_ui_dexopt\\.rc'), 1)
             se_fs = (cfg / 'system_ext_fs_config').read_text(encoding='utf-8')
             self.assertEqual(se_fs.count('system_ext/etc/init/coloros_port_tuning.rc'), 1)
+            self.assertEqual(se_fs.count('system_ext/bin/coloros_port_ui_dexopt.sh 0 2000 0755'), 1)
+
+            bruce_dir = img / 'my_product' / 'etc' / 'bruce'
+            bruce_dir.mkdir(parents=True, exist_ok=True)
+            (bruce_dir / 'build.prop').write_text('ro.logd.size=256K\n', encoding='utf-8')
+            res_logd = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                cd "{root.as_posix()}" || exit 1
+                PORT_DISABLE_PROP_TOOL=true PORT_LOGD_LITE=true PORT_UI_BOOT_DEXOPT=false _port::stage_rom_optimizations || exit 2
+                '''
+            )
+            self.assertEqual(res_logd.returncode, 0, res_logd.stdout + res_logd.stderr)
+            self.assertFalse(ui_sh.exists())
+            self.assertFalse(ui_rc.exists())
+            bruce_text = (bruce_dir / 'build.prop').read_text(encoding='utf-8')
+            self.assertIn('ro.logd.size=64K', bruce_text)
+            self.assertIn('persist.logd.log.load.on=0', bruce_text)
+            self.assertIn('persist.logd.flowctrl.on=0', bruce_text)
 
             pb_text = post_boot.read_text(encoding='utf-8')
             self.assertNotIn('ra_kb=512', pb_text)
@@ -571,6 +600,36 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             self.assertEqual(res_off.returncode, 0, res_off.stdout + res_off.stderr)
             self.assertFalse(ksu_sh.exists())
             self.assertFalse(ksu_rc.exists())
+
+            # Keyboard replacement removes SogouInput_U_Product only when Gboard is installed.
+            sogou_dir = port / 'my_product' / 'app' / 'SogouInput_U_Product'
+            sogou_dir.mkdir(parents=True, exist_ok=True)
+            (sogou_dir / 'SogouInput_U_Product.apk').write_bytes(b'sogou')
+            kb_src = apps_src / 'Keyboard' / 'Keyboard.apk'
+            kb_src.parent.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(kb_src, 'w') as zf:
+                zf.writestr('AndroidManifest.xml', '<manifest package="com.google.android.inputmethod.latin"/>')
+
+            res_kb_off = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                cd "{root.as_posix()}" || exit 1
+                PORT_INSTALL_VIA=false PORT_INSTALL_PLAY_STORE=false PORT_INSTALL_KERNELSU=false PORT_INSTALL_KEYBOARD=false _port::install_preinstalled_apps || exit 2
+                '''
+            )
+            self.assertEqual(res_kb_off.returncode, 0, res_kb_off.stdout + res_kb_off.stderr)
+            self.assertTrue(sogou_dir.exists())
+
+            res_kb_on = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                cd "{root.as_posix()}" || exit 1
+                PORT_INSTALL_VIA=false PORT_INSTALL_PLAY_STORE=false PORT_INSTALL_KERNELSU=false PORT_INSTALL_KEYBOARD=true _port::install_preinstalled_apps || exit 2
+                '''
+            )
+            self.assertEqual(res_kb_on.returncode, 0, res_kb_on.stdout + res_kb_on.stderr)
+            self.assertTrue((port / 'product' / 'app' / 'Gboard' / 'Gboard.apk').is_file())
+            self.assertFalse(sogou_dir.exists())
 
     def test_download_valid_apk_passes_output_flag_before_double_dash(self):
         with tempfile.TemporaryDirectory() as td:
@@ -1261,6 +1320,11 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
         self.assertNotIn('window_animation_scale', port_text)
         self.assertNotIn('transition_animation_scale', port_text)
         self.assertNotIn('animator_duration_scale', port_text)
+        self.assertIn('PORT_EROFS_COMPRESSION', port_text)
+        self.assertIn('erofs_compression=lz4hc,12', PORT_CONFIG.read_text(encoding='utf-8'))
+        self.assertIn('install_keyboard=true', PORT_CONFIG.read_text(encoding='utf-8'))
+        self.assertIn('ui_boot_dexopt=true', PORT_CONFIG.read_text(encoding='utf-8'))
+        self.assertIn('logd_lite=false', PORT_CONFIG.read_text(encoding='utf-8'))
 
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

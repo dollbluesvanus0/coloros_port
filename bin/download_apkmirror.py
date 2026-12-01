@@ -68,6 +68,12 @@ APP_SOURCES: dict[str, AppSource] = {
         ),
         expected_package=None,
     ),
+    "gboard": AppSource(
+        slug="/apk/google-inc/gboard/",
+        feed_urls=("https://www.apkmirror.com/apk/google-inc/gboard/feed/",),
+        page_urls=("https://www.apkmirror.com/apk/google-inc/gboard/",),
+        expected_package="com.google.android.inputmethod.latin",
+    ),
 }
 
 _ANDROID_VER_TO_SDK = {

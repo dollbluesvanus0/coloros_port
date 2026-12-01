@@ -81,6 +81,7 @@ system_ext/app/PostmanService
 my_product/app/AmapMobileService
 my_product/app/Hamlet
 my_product/app/HeartRateDetect
+product/app/DeviceStatisticsService
 my_stock/app/CloudService
 my_stock/app/Hamlet
 my_stock/app/Matrix

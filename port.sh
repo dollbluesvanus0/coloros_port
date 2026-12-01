@@ -135,6 +135,12 @@ case "${payload_compression}" in
         ;;
 esac
 export PORT_PAYLOAD_COMPRESSION="${payload_compression}"
+erofs_compression="${PORT_EROFS_COMPRESSION:-$(port_config_get erofs_compression 'lz4hc,12')}"
+if [[ ! "${erofs_compression}" =~ ^[A-Za-z0-9,._-]+$ ]]; then
+    error "erofs_compression 格式无效: ${erofs_compression}" "Invalid erofs_compression: ${erofs_compression}"
+    exit 2
+fi
+export PORT_EROFS_COMPRESSION="${erofs_compression}"
 _norm_pack_method="$(printf '%s' "${pack_method}" | tr '[:upper:]' '[:lower:]')"
 if [[ "${_norm_pack_method}" == "fastboot" ]]; then
     pack_method="fastboot"
@@ -157,13 +163,19 @@ ksu_manager_run_id="$(port_config_get ksu_manager_run_id 44884831714)"
 install_via="$(_port::lower "$(port_config_get install_via true)")"
 install_play_store="$(_port::lower "$(port_config_get install_play_store true)")"
 install_kernelsu="$(_port::lower "$(port_config_get install_kernelsu true)")"
-for _app_flag_name in install_via install_play_store install_kernelsu; do
+install_keyboard="$(_port::lower "$(port_config_get install_keyboard true)")"
+ui_boot_dexopt="$(_port::lower "$(port_config_get ui_boot_dexopt true)")"
+logd_lite="$(_port::lower "$(port_config_get logd_lite false)")"
+for _app_flag_name in install_via install_play_store install_kernelsu install_keyboard ui_boot_dexopt logd_lite; do
     _app_flag_val="${!_app_flag_name}"
     if [[ "${_app_flag_val}" != true && "${_app_flag_val}" != false ]]; then
         error "${_app_flag_name} 必须为 true 或 false" "${_app_flag_name} must be true or false"
         exit 2
     fi
 done
+export PORT_INSTALL_KEYBOARD="${PORT_INSTALL_KEYBOARD:-${install_keyboard}}"
+export PORT_UI_BOOT_DEXOPT="${PORT_UI_BOOT_DEXOPT:-${ui_boot_dexopt}}"
+export PORT_LOGD_LITE="${PORT_LOGD_LITE:-${logd_lite}}"
 if [[ "${repackext4}" == true ]]; then
     pack_type=EXT
 elif [[ "${repackext4}" == false ]]; then

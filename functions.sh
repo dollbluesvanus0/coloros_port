@@ -1685,14 +1685,19 @@ _port::pack_partition_erofs() {
     local rc=0
     local -a worker_args=()
     [[ -z "${PORT_EROFS_WORKERS:-}" ]] || worker_args+=("--workers=${PORT_EROFS_WORKERS}")
+    local erofs_comp="${PORT_EROFS_COMPRESSION:-${erofs_compression:-lz4hc,12}}"
+    if [[ ! "${erofs_comp}" =~ ^[A-Za-z0-9,._-]+$ ]]; then
+        error "erofs_compression 格式无效: ${erofs_comp}" "Invalid erofs_compression: ${erofs_comp}"
+        return 2
+    fi
     rm -f -- "${tmp_img}" "${log_file}"
     if [[ "${PORT_VERBOSE:-false}" == "true" ]]; then
-        mkfs.erofs "${worker_args[@]}" -zlz4hc,12 --mount-point "${pname}" \
+        mkfs.erofs "${worker_args[@]}" "-z${erofs_comp}" --mount-point "${pname}" \
             --fs-config-file "${fs_cfg}" \
             --file-contexts "${file_ctx}" \
             -T 1648635685 "${tmp_img}" "${src_dir}" || rc=$?
     else
-        mkfs.erofs "${worker_args[@]}" -zlz4hc,12 --mount-point "${pname}" \
+        mkfs.erofs "${worker_args[@]}" "-z${erofs_comp}" --mount-point "${pname}" \
             --fs-config-file "${fs_cfg}" \
             --file-contexts "${file_ctx}" \
             -T 1648635685 "${tmp_img}" "${src_dir}" >"${log_file}" 2>&1 || rc=$?
@@ -4234,12 +4239,21 @@ _port::register_system_ext_entry() {
 
 _port::enforce_perf_props() {
     local image_root="$1"
+    local logd_lite_enabled="${PORT_LOGD_LITE:-${logd_lite:-false}}"
     local prop_name
     for prop_name in build.prop default.prop; do
-        run_prop_tool batch-dir --dir "${image_root}" --name "${prop_name}" --stdin <<'EOF'
-set-existing ro.surface_flinger.game_default_frame_rate_override=120
-set-existing debug.oplus.systrace_enhance=false
-EOF
+        {
+            printf 'set-existing ro.surface_flinger.game_default_frame_rate_override=120\n'
+            printf 'set-existing debug.oplus.systrace_enhance=false\n'
+            if [[ "${logd_lite_enabled}" == "true" ]]; then
+                printf 'set-existing ro.logd.size=64K\n'
+                printf 'set-existing ro.logd.size.stats=64K\n'
+                printf 'set-existing persist.logd.log.load.on=0\n'
+                printf 'set-existing ro.logd.log.load.on=0\n'
+                printf 'set-existing persist.logd.flowctrl.on=0\n'
+                printf 'set-existing ro.logd.flowctrl.on=0\n'
+            fi
+        } | run_prop_tool batch-dir --dir "${image_root}" --name "${prop_name}" --stdin
         local rc=$?
         if [[ ${rc} -eq 127 ]]; then
             local pf
@@ -4248,11 +4262,97 @@ EOF
                     -e 's|^ro\.surface_flinger\.game_default_frame_rate_override=.*|ro.surface_flinger.game_default_frame_rate_override=120|' \
                     -e 's|^debug\.oplus\.systrace_enhance=.*|debug.oplus.systrace_enhance=false|' \
                     "${pf}" || return 1
+                if [[ "${logd_lite_enabled}" == "true" ]]; then
+                    sed -i -E \
+                        -e 's|^ro\.logd\.size=.*|ro.logd.size=64K|' \
+                        -e 's|^ro\.logd\.size\.stats=.*|ro.logd.size.stats=64K|' \
+                        -e 's|^persist\.logd\.log\.load\.on=.*|persist.logd.log.load.on=0|' \
+                        -e 's|^ro\.logd\.log\.load\.on=.*|ro.logd.log.load.on=0|' \
+                        -e 's|^persist\.logd\.flowctrl\.on=.*|persist.logd.flowctrl.on=0|' \
+                        -e 's|^ro\.logd\.flowctrl\.on=.*|ro.logd.flowctrl.on=0|' \
+                        "${pf}" || return 1
+                fi
             done < <(find "${image_root}" -type f -name "${prop_name}" -print0 2>/dev/null)
         elif [[ ${rc} -ne 0 ]]; then
             return "${rc}"
         fi
     done
+
+    if [[ "${logd_lite_enabled}" == "true" ]]; then
+        local bruce_prop="${image_root}/my_product/etc/bruce/build.prop"
+        if [[ -d "${image_root}/my_product/etc/bruce" || -f "${bruce_prop}" ]]; then
+            mkdir -p "$(dirname "${bruce_prop}")" || return 1
+            local kv k v
+            for kv in \
+                "ro.logd.size=64K" \
+                "ro.logd.size.stats=64K" \
+                "persist.logd.log.load.on=0" \
+                "ro.logd.log.load.on=0" \
+                "persist.logd.flowctrl.on=0" \
+                "ro.logd.flowctrl.on=0"; do
+                k="${kv%%=*}"
+                v="${kv#*=}"
+                if [[ -f "${bruce_prop}" ]] && grep -q "^${k}=" "${bruce_prop}"; then
+                    sed -i "s|^${k}=.*|${k}=${v}|" "${bruce_prop}" || return 1
+                else
+                    printf '%s=%s\n' "${k}" "${v}" >> "${bruce_prop}" || return 1
+                fi
+            done
+        fi
+    fi
+}
+
+_port::stage_ui_boot_dexopt() {
+    local image_root="$1"
+    local enabled="${PORT_UI_BOOT_DEXOPT:-${ui_boot_dexopt:-true}}"
+    local sh_rel="system_ext/bin/coloros_port_ui_dexopt.sh"
+    local rc_rel="system_ext/etc/init/coloros_port_ui_dexopt.rc"
+    local sh_file="${image_root}/${sh_rel}"
+    local rc_file="${image_root}/${rc_rel}"
+
+    if [[ "${enabled}" != "true" ]]; then
+        rm -f -- "${sh_file}" "${rc_file}"
+        return 0
+    fi
+    [[ -d "${image_root}/system_ext/etc" ]] || return 0
+
+    mkdir -p "$(dirname "${sh_file}")" "$(dirname "${rc_file}")" || return 1
+    cat <<'EOF' > "${sh_file}"
+#!/system/bin/sh
+# Compile core UI packages once after first boot when left in verify/run-from-apk.
+for pkg in com.android.systemui com.android.launcher; do
+    status="$(/system/bin/dumpsys package "${pkg}" 2>/dev/null | grep -m1 'status=' || true)"
+    case "${status}" in
+        *status=run-from-apk*|*status=verify*)
+            /system/bin/cmd package compile -m speed-profile -f "${pkg}" >/dev/null 2>&1 || true
+            after="$(/system/bin/dumpsys package "${pkg}" 2>/dev/null | grep -m1 'status=' || true)"
+            case "${after}" in
+                *status=run-from-apk*|*status=verify*)
+                    /system/bin/cmd package compile -m speed -f "${pkg}" >/dev/null 2>&1 || true
+                    ;;
+            esac
+            ;;
+    esac
+done
+EOF
+    chmod 0755 "${sh_file}" 2>/dev/null || true
+
+    cat <<'EOF' > "${rc_file}"
+service coloros_port_ui_dexopt /system/bin/sh /system_ext/bin/coloros_port_ui_dexopt.sh
+    class late_start
+    user shell
+    group shell
+    seclabel u:r:shell:s0
+    disabled
+    oneshot
+
+on property:sys.boot_completed=1 && property:sys.user.0.ce_available=true
+    start coloros_port_ui_dexopt
+EOF
+    chmod 0644 "${rc_file}" 2>/dev/null || true
+
+    _port::register_system_ext_entry "${image_root}" "${sh_rel}" "u:object_r:system_file:s0" 0 2000 0755
+    _port::register_system_ext_entry "${image_root}" "${rc_rel}" "u:object_r:system_file:s0" 0 0 0644
 }
 
 _port::stage_rom_optimizations() {
@@ -4265,6 +4365,9 @@ _port::stage_rom_optimizations() {
     # Ensure higher-priority partition props (system/vendor build.prop, default.prop)
     # cannot override our 120Hz game frame-rate default or systrace disablement.
     _port::enforce_perf_props "${image_root}" || return 1
+
+    # Stage optional first-boot UI AOT compilation when SystemUI/OplusLauncher lack oat.
+    _port::stage_ui_boot_dexopt "${image_root}" || return 1
 
     # Match Oplus USAP intent in system build.prop to avoid disabled USAP pool.
     local sys_prop="${image_root}/system/system/build.prop"
@@ -4566,6 +4669,7 @@ _port::install_preinstalled_apps() {
     local use_via="${PORT_INSTALL_VIA:-${install_via:-true}}"
     local use_play="${PORT_INSTALL_PLAY_STORE:-${install_play_store:-true}}"
     local use_ksu="${PORT_INSTALL_KERNELSU:-${install_kernelsu:-true}}"
+    local use_keyboard="${PORT_INSTALL_KEYBOARD:-${install_keyboard:-false}}"
     local target_sdk="${port_android_sdk:-35}"
     [[ "${target_sdk}" =~ ^[0-9]+$ ]] || target_sdk=35
 
@@ -4754,6 +4858,48 @@ _port::install_preinstalled_apps() {
         green "已预装 KernelSU 管理器" "Preinstalled KernelSU Manager"
     else
         _port::stage_kernelsu_data_installer "${image_root}" "false" || return 1
+    fi
+
+    if [[ "${use_keyboard}" == "true" ]]; then
+        local kb_apk=""
+        local kb_custom_url="${PORT_KEYBOARD_URL:-}"
+        kb_apk="$(_port::find_local_preinstall_apk \
+            "devices/common/apps/Gboard" \
+            "devices/common/apps/Keyboard" \
+            "devices/common/gboard" \
+            "devices/common/keyboard" \
+            "assets/preinstall/Gboard.apk" \
+            "assets/preinstall/Keyboard.apk" 2>/dev/null)" || kb_apk=""
+        if [[ -z "${kb_apk}" ]]; then
+            mkdir -p "${cache_dir}" || return 1
+            kb_apk="${cache_dir}/Gboard.apk"
+            if [[ ! -f "${kb_apk}" ]]; then
+                if [[ -n "${kb_custom_url}" ]]; then
+                    blue "从自定义链接下载 Gboard 键盘 APK..." "Downloading Gboard APK from custom URL..."
+                    _port::download_valid_apk "${kb_custom_url}" "${kb_apk}" 5000000 || rm -f -- "${kb_apk}"
+                else
+                    blue "从 APKMirror 下载 Gboard 键盘 APK..." "Downloading Gboard APK from APKMirror..."
+                    if ! _port::download_apkmirror_apk "gboard" "${kb_apk}" 5000000 "${target_sdk}"; then
+                        yellow "APKMirror 下载 Gboard 失败，尝试 Aptoide 与 APKPure..." \
+                            "APKMirror Gboard download failed; trying Aptoide and APKPure..."
+                        local kb_mirrors=()
+                        local kb_aptoide_url=""
+                        kb_aptoide_url="$(_port::resolve_aptoide_apk_url "com.google.android.inputmethod.latin" "TRUSTED" 2>/dev/null || true)"
+                        [[ -n "${kb_aptoide_url}" ]] && kb_mirrors+=("${kb_aptoide_url}")
+                        kb_mirrors+=("https://d.apkpure.com/b/APK/com.google.android.inputmethod.latin?version=latest")
+                        _port::download_apk_from_mirrors "${kb_apk}" 5000000 "${kb_mirrors[@]}" || rm -f -- "${kb_apk}"
+                    fi
+                fi
+            fi
+        fi
+        if [[ -f "${kb_apk}" ]]; then
+            _port::install_apk_to_partition "${kb_apk}" "Gboard" "product/app" || return 1
+            rm -rf -- "${image_root}/my_product/app/SogouInput_U_Product" "${image_root}/product/app/SogouInput_U_Product"
+            green "已预装 Gboard 并移除 SogouInput_U_Product" "Preinstalled Gboard and removed SogouInput_U_Product"
+        else
+            yellow "未能下载 Gboard，保留 SogouInput_U_Product 以免缺少输入法" \
+                "Gboard download unavailable; keeping SogouInput_U_Product"
+        fi
     fi
 }
 

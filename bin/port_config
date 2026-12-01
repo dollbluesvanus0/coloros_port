@@ -36,6 +36,10 @@ patch_jobs=auto
 # PORT_OTA_ENGINE overrides this setting.
 ota_engine=auto
 
+# EROFS compression algorithm/level (e.g. lz4hc,12, lz4hc,9, lz4).
+# PORT_EROFS_COMPRESSION overrides this setting.
+erofs_compression=lz4hc,12
+
 # Payload compression for rust payload-gen: fast-xz (default), xz, bz2, none.
 # PORT_PAYLOAD_COMPRESSION overrides this setting.
 payload_compression=fast-xz
@@ -60,8 +64,15 @@ enable_ksu=false
 # Set to "latest" to download the latest GitHub release instead.
 ksu_manager_run_id=44884831714
 
-# 预装应用 (Via 浏览器、Google Play 商店、KernelSU 管理器)
-# Preinstalled apps (Via Browser, Google Play Store, KernelSU Manager)
+# 预装应用 (Via 浏览器、Google Play 商店、KernelSU 管理器、Gboard 键盘替代 SogouInput)
+# Preinstalled apps (Via Browser, Google Play Store, KernelSU Manager, Gboard replacing SogouInput)
 install_via=true
 install_play_store=true
 install_kernelsu=true
+install_keyboard=true
+
+# Compile core UI apps (SystemUI/OplusLauncher) once on first unlocked boot when left in verify/run-from-apk
+ui_boot_dexopt=true
+
+# Reduce logd ring buffer size and disable flow-control load profiling (keep false for debugging)
+logd_lite=false

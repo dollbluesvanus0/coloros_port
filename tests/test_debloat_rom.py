@@ -84,6 +84,7 @@ class DebloatTests(unittest.TestCase):
             'my_stock/del-app/RMCommCN',
             'system_ext/app/LogKit',
             'system_ext/app/OTrace',
+            'product/app/DeviceStatisticsService',
         ):
             self.assertIn(expected, manifest_text)
         # DRS hosts the com.oplus.framework.network.drs providers used by
