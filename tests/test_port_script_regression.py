@@ -1397,6 +1397,175 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             self.assertFalse((shared_dir / 'oat' / 'arm64' / 'Foo.odex').exists())
             self.assertTrue((shared_dir / 'oat' / 'arm64' / 'Bar.odex').exists())
 
+    def test_custom_kernel_and_recovery_staging(self):
+        import zipfile
+
+        port_config_text = PORT_CONFIG.read_text(encoding='utf-8')
+        for key in ('custom_kernel=', 'custom_dtbo=', 'custom_recovery=', 'custom_vendor_boot='):
+            self.assertIn(key, port_config_text)
+
+        port_text = PORT_SH.read_text(encoding='utf-8')
+        for symbol in (
+            'PORT_CUSTOM_KERNEL',
+            'PORT_CUSTOM_DTBO',
+            'PORT_CUSTOM_RECOVERY',
+            'PORT_CUSTOM_VENDOR_BOOT',
+            '_port::stage_custom_kernel',
+            '_port::stage_custom_recovery',
+        ):
+            self.assertIn(symbol, port_text)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            caller_cwd = root / 'caller'
+            port_root = root / 'repo'
+            device_dir = port_root / 'devices' / 'RMX3300'
+            caller_cwd.mkdir(parents=True)
+            device_dir.mkdir(parents=True)
+            (caller_cwd / 'rel_kernel.img').write_bytes(b'ANDROID!customboot')
+
+            # 1. _port::resolve_input_path & _port::clear_anykernel_outputs
+            (device_dir / 'boot_ksu.img').write_bytes(b'ksu')
+            (device_dir / 'boot_custom.img').write_bytes(b'prebuilt-custom')
+            (device_dir / 'dtbo_custom.img').write_bytes(b'prebuilt-dtbo')
+
+            res_paths = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                PORT_CALLER_CWD="{caller_cwd.as_posix()}"
+                PORT_ROOT="{port_root.as_posix()}"
+                echo "EMPTY=$(_port::resolve_input_path '')"
+                echo "ABS=$(_port::resolve_input_path '/tmp/abs.img')"
+                echo "CALLER=$(_port::resolve_input_path 'rel_kernel.img')"
+                echo "ROOT=$(_port::resolve_input_path 'devices/RMX3300/boot_custom.img')"
+                _port::clear_anykernel_outputs "{device_dir.as_posix()}" || exit 2
+                '''
+            )
+            self.assertEqual(res_paths.returncode, 0, res_paths.stdout + res_paths.stderr)
+            self.assertIn('EMPTY=\n', res_paths.stdout)
+            self.assertIn('ABS=/tmp/abs.img\n', res_paths.stdout)
+            self.assertIn(f'CALLER={(caller_cwd / "rel_kernel.img").as_posix()}\n', res_paths.stdout)
+            self.assertIn(f'ROOT={(port_root / "devices/RMX3300/boot_custom.img").as_posix()}\n', res_paths.stdout)
+            self.assertFalse((device_dir / 'boot_ksu.img').exists())
+            self.assertTrue((device_dir / 'boot_custom.img').exists())
+            self.assertTrue((device_dir / 'dtbo_custom.img').exists())
+
+            # 2. _port::stage_custom_kernel with prebuilt ANDROID! boot.img + dtbo
+            custom_dtbo = caller_cwd / 'my_dtbo.img'
+            custom_dtbo.write_bytes(b'custom-dtbo-bytes')
+            res_prebuilt = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                work_dir="{port_root.as_posix()}"
+                base_product_device="RMX3300"
+                enable_ksu="false"
+                PORT_CUSTOM_KERNEL="{(caller_cwd / 'rel_kernel.img').as_posix()}"
+                PORT_CUSTOM_DTBO="{custom_dtbo.as_posix()}"
+                _port::stage_custom_kernel || exit 2
+                '''
+            )
+            self.assertEqual(res_prebuilt.returncode, 0, res_prebuilt.stdout + res_prebuilt.stderr)
+            self.assertEqual((device_dir / 'boot_custom.img').read_bytes(), b'ANDROID!customboot')
+            self.assertEqual((device_dir / 'dtbo_custom.img').read_bytes(), b'custom-dtbo-bytes')
+
+            # 3. _port::stage_custom_kernel with raw Image (mocking patch_kernel)
+            raw_image = caller_cwd / 'Image'
+            raw_image.write_bytes(b'raw-arm64-kernel-image')
+            res_raw = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                work_dir="{port_root.as_posix()}"
+                base_product_device="RMX3300"
+                enable_ksu="false"
+                PORT_CUSTOM_KERNEL="{raw_image.as_posix()}"
+                PORT_CUSTOM_DTBO=""
+                patch_kernel() {{
+                    cp -f -- "$1" "${{work_dir}}/devices/${{base_product_device}}/$3"
+                }}
+                _port::stage_custom_kernel || exit 2
+                '''
+            )
+            self.assertEqual(res_raw.returncode, 0, res_raw.stdout + res_raw.stderr)
+            self.assertEqual((device_dir / 'boot_custom.img').read_bytes(), b'raw-arm64-kernel-image')
+
+            # 4. _port::stage_custom_kernel with AnyKernel3-KSU zip and enable_ksu=false
+            ak_zip = device_dir / 'AnyKernel3-RealmeGT2Pro-KSU-SUSFS-test.zip'
+            with zipfile.ZipFile(ak_zip, 'w') as zf:
+                zf.writestr('anykernel.sh', '# AnyKernel3')
+                zf.writestr('Image', b'ak3-kernel-image')
+                zf.writestr('dtbo.img', b'ak3-dtbo-image')
+            (device_dir / 'boot_custom.img').unlink()
+            (device_dir / 'dtbo_custom.img').unlink()
+
+            res_ak = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                work_dir="{port_root.as_posix()}"
+                base_product_device="RMX3300"
+                enable_ksu="false"
+                PORT_CUSTOM_KERNEL=""
+                PORT_CUSTOM_DTBO=""
+                patch_kernel() {{
+                    cp -f -- "$1" "${{work_dir}}/devices/${{base_product_device}}/$3"
+                }}
+                _port::stage_custom_kernel || exit 2
+                '''
+            )
+            self.assertEqual(res_ak.returncode, 0, res_ak.stdout + res_ak.stderr)
+            self.assertEqual((device_dir / 'boot_custom.img').read_bytes(), b'ak3-kernel-image')
+            self.assertEqual((device_dir / 'dtbo_custom.img').read_bytes(), b'ak3-dtbo-image')
+
+            # 5. _port::stage_custom_recovery: zip fallback (ofox_recovery.img) & explicit overrides
+            rec_zip = device_dir / 'recovery.zip'
+            with zipfile.ZipFile(rec_zip, 'w') as zf:
+                zf.writestr('ofox_recovery.img', b'zip-ofox-recovery')
+
+            res_rec_zip = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                work_dir="{port_root.as_posix()}"
+                base_product_device="RMX3300"
+                PORT_CUSTOM_RECOVERY=""
+                PORT_CUSTOM_VENDOR_BOOT=""
+                _port::stage_custom_recovery || exit 2
+                '''
+            )
+            self.assertEqual(res_rec_zip.returncode, 0, res_rec_zip.stdout + res_rec_zip.stderr)
+            images_dir = port_root / 'build' / 'baserom' / 'images'
+            self.assertEqual((images_dir / 'recovery.img').read_bytes(), b'zip-ofox-recovery')
+
+            (device_dir / 'recovery.img').write_bytes(b'device-rec')
+            (device_dir / 'vendor_boot.img').write_bytes(b'device-vboot')
+            exp_rec = caller_cwd / 'twrp.img'
+            exp_vboot = caller_cwd / 'vboot_custom.img'
+            exp_rec.write_bytes(b'explicit-twrp')
+            exp_vboot.write_bytes(b'explicit-vboot')
+
+            res_rec = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                work_dir="{port_root.as_posix()}"
+                base_product_device="RMX3300"
+                PORT_CUSTOM_RECOVERY="{exp_rec.as_posix()}"
+                PORT_CUSTOM_VENDOR_BOOT="{exp_vboot.as_posix()}"
+                _port::stage_custom_recovery || exit 2
+                '''
+            )
+            self.assertEqual(res_rec.returncode, 0, res_rec.stdout + res_rec.stderr)
+            self.assertEqual((images_dir / 'recovery.img').read_bytes(), b'explicit-twrp')
+            self.assertEqual((images_dir / 'vendor_boot.img').read_bytes(), b'explicit-vboot')
+
+            res_missing = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                work_dir="{port_root.as_posix()}"
+                base_product_device="RMX3300"
+                PORT_CUSTOM_RECOVERY="{(caller_cwd / 'does_not_exist.img').as_posix()}"
+                _port::stage_custom_recovery
+                '''
+            )
+            self.assertNotEqual(res_missing.returncode, 0)
+
 
 if __name__ == '__main__':
     unittest.main()

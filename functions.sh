@@ -1077,7 +1077,7 @@ patch_kernel() {
         fi
 
         # Replace the dtb inside vendor_boot (when present).
-        if [ -f dtb ]; then
+        if [ -f dtb ] && [[ -n "${dtb_file:-}" && -f "${dtb_file}" ]]; then
             blue "替换 dtb 文件" "Replacing dtb"
             cp -f "$dtb_file" "${vendor_boot_tmp}/dtb"
         fi
@@ -1807,16 +1807,256 @@ _port::anykernel_variant_for_zip() {
     fi
 }
 
+_port::resolve_input_path() {
+    local raw_path="${1:-}"
+    [[ -n "${raw_path}" ]] || return 0
+    if [[ "${raw_path}" == /* ]]; then
+        printf '%s\n' "${raw_path}"
+        return 0
+    fi
+    if [[ -n "${PORT_CALLER_CWD:-}" && -e "${PORT_CALLER_CWD}/${raw_path}" ]]; then
+        printf '%s\n' "${PORT_CALLER_CWD}/${raw_path}"
+        return 0
+    fi
+    if [[ -n "${PORT_ROOT:-}" ]]; then
+        printf '%s\n' "${PORT_ROOT}/${raw_path}"
+        return 0
+    fi
+    printf '%s\n' "${raw_path}"
+}
+
 _port::clear_anykernel_outputs() {
     local device_dir="${1:-}"
+    local include_custom="${2:-false}"
     [[ -n "${device_dir}" ]] || return 1
     rm -f -- \
         "${device_dir}/boot_ksu.img" \
         "${device_dir}/boot_noksu.img" \
-        "${device_dir}/boot_custom.img" \
         "${device_dir}/dtbo_ksu.img" \
-        "${device_dir}/dtbo_noksu.img" \
-        "${device_dir}/dtbo_custom.img"
+        "${device_dir}/dtbo_noksu.img"
+    if [[ "${include_custom}" == "--include-custom" || "${include_custom}" == "true" ]]; then
+        rm -f -- \
+            "${device_dir}/boot_custom.img" \
+            "${device_dir}/dtbo_custom.img"
+    fi
+}
+
+_port::is_android_boot_image() {
+    local img_path="${1:-}"
+    [[ -f "${img_path}" ]] || return 1
+    [[ "$(LC_ALL=C dd if="${img_path}" bs=8 count=1 2>/dev/null)" == "ANDROID!" ]]
+}
+
+_port::stage_custom_kernel() {
+    local device_dir="${work_dir}/devices/${base_product_device}"
+    local tmp_root="${work_dir}/tmp"
+    local explicit_kernel="${PORT_CUSTOM_KERNEL:-}"
+    local explicit_dtbo="${PORT_CUSTOM_DTBO:-}"
+    local zip anykernel_variant anykernel_dir kernel_file dtb_file dtbo_img
+    local explicit_kernel_applied="false"
+
+    mkdir -p "${tmp_root}" "${device_dir}" || return 1
+    rm -rf -- \
+        "${tmp_root}/anykernel" \
+        "${tmp_root}/anykernel-ksu" \
+        "${tmp_root}/anykernel-noksu" \
+        "${tmp_root}/anykernel-explicit"
+
+    if [[ -n "${explicit_kernel}" ]]; then
+        if [[ ! -f "${explicit_kernel}" ]]; then
+            error "找不到指定的自定义内核文件: ${explicit_kernel}" "Custom kernel file not found: ${explicit_kernel}"
+            return 1
+        fi
+        rm -f -- "${device_dir}/boot_custom.img"
+        if unzip -l "${explicit_kernel}" 2>/dev/null | grep -q "anykernel.sh"; then
+            blue "检测到自定义内核 AnyKernel 压缩包: ${explicit_kernel}" "Custom kernel AnyKernel archive detected: ${explicit_kernel}"
+            if ! unzip -qo "${explicit_kernel}" -d "${tmp_root}/anykernel-explicit" >/dev/null 2>&1; then
+                error "自定义内核 AnyKernel 压缩包解压失败: ${explicit_kernel}" "Failed to extract custom kernel AnyKernel archive: ${explicit_kernel}"
+                rm -rf -- "${tmp_root}/anykernel-explicit"
+                return 1
+            fi
+            kernel_file=$(find "${tmp_root}/anykernel-explicit" -type f -name "Image*" -print -quit)
+            dtb_file=$(find "${tmp_root}/anykernel-explicit" -type f -name "dtb" -print -quit)
+            dtbo_img=$(find "${tmp_root}/anykernel-explicit" -type f -name "dtbo.img" -print -quit)
+            if [[ -z "${kernel_file}" || ! -f "${kernel_file}" ]]; then
+                error "自定义内核 AnyKernel 压缩包缺少 Image: ${explicit_kernel}" "Custom kernel AnyKernel archive has no Image: ${explicit_kernel}"
+                rm -rf -- "${tmp_root}/anykernel-explicit"
+                return 1
+            fi
+            [[ -f "${dtbo_img}" ]] && cp -f -- "${dtbo_img}" "${device_dir}/dtbo_custom.img"
+            patch_kernel "${kernel_file}" "${dtb_file}" "boot_custom.img" || return 1
+            rm -rf -- "${tmp_root}/anykernel-explicit"
+            blue "生成自定义内核 boot_custom.img 完毕" "Custom boot_custom.img generated"
+        elif _port::is_android_boot_image "${explicit_kernel}"; then
+            blue "使用自定义 boot 镜像: ${explicit_kernel}" "Using custom prebuilt boot image: ${explicit_kernel}"
+            cp -f -- "${explicit_kernel}" "${device_dir}/boot_custom.img" || return 1
+        else
+            blue "使用自定义内核镜像打包 boot_custom.img: ${explicit_kernel}" "Packing boot_custom.img from raw kernel image: ${explicit_kernel}"
+            patch_kernel "${explicit_kernel}" "" "boot_custom.img" || return 1
+            blue "生成自定义内核 boot_custom.img 完毕" "Custom boot_custom.img generated"
+        fi
+        explicit_kernel_applied="true"
+    fi
+
+    if [[ -n "${explicit_dtbo}" ]]; then
+        if [[ ! -f "${explicit_dtbo}" ]]; then
+            error "找不到指定的自定义 dtbo 镜像: ${explicit_dtbo}" "Custom dtbo image not found: ${explicit_dtbo}"
+            return 1
+        fi
+        blue "使用自定义 dtbo 镜像: ${explicit_dtbo}" "Using custom dtbo image: ${explicit_dtbo}"
+        cp -f -- "${explicit_dtbo}" "${device_dir}/dtbo_custom.img" || return 1
+    fi
+
+    while IFS= read -r -d '' zip; do
+        if unzip -l "${zip}" 2>/dev/null | grep -q "anykernel.sh"; then
+            anykernel_variant="$(_port::anykernel_variant_for_zip "${zip}")"
+            if [[ "${explicit_kernel_applied}" == "true" && ( "${enable_ksu}" != "true" || ( "${anykernel_variant}" != "ksu" && "${anykernel_variant}" != "noksu" ) ) ]]; then
+                continue
+            fi
+            blue "检查到第三方内核压缩包 ${zip} [AnyKernel类型]" "Custom Kernel zip ${zip} detected [Anykernel]"
+            local extract_dir="${tmp_root}/anykernel"
+            if [[ "${enable_ksu}" == "true" && ( "${anykernel_variant}" == "ksu" || "${anykernel_variant}" == "noksu" ) ]]; then
+                extract_dir="${tmp_root}/anykernel-${anykernel_variant}"
+            fi
+            if ! unzip -qo "${zip}" -d "${extract_dir}" >/dev/null 2>&1; then
+                yellow "AnyKernel 压缩包解压失败，跳过 ${zip}" "Failed to extract AnyKernel archive; skipping ${zip}"
+                rm -rf -- "${extract_dir}"
+            fi
+        fi
+    done < <(find "${device_dir}" -type f -name "*.zip" -print0)
+
+    for anykernel_dir in \
+        "${tmp_root}/anykernel" \
+        "${tmp_root}/anykernel-ksu" \
+        "${tmp_root}/anykernel-noksu"; do
+        if [[ -d "${anykernel_dir}" ]]; then
+            blue "开始整合第三方内核进boot.img" "Start integrating custom kernel into boot.img"
+            kernel_file=$(find "${anykernel_dir}" -type f -name "Image*" -print -quit)
+            dtb_file=$(find "${anykernel_dir}" -type f -name "dtb" -print -quit)
+            dtbo_img=$(find "${anykernel_dir}" -type f -name "dtbo.img" -print -quit)
+            if [[ -z "${kernel_file}" || ! -f "${kernel_file}" ]]; then
+                yellow "AnyKernel 压缩包缺少 Image，跳过内核整合" "AnyKernel archive has no Image; skipping kernel integration"
+                rm -rf -- "${anykernel_dir}"
+                continue
+            fi
+            if [[ "${anykernel_dir}" == *"-ksu" ]]; then
+                [[ -f "${dtbo_img}" ]] && cp -f -- "${dtbo_img}" "${device_dir}/dtbo_ksu.img"
+                patch_kernel "${kernel_file}" "${dtb_file}" "boot_ksu.img" || return 1
+                blue "生成内核boot_ksu.img完毕" "New boot_ksu.img generated"
+            elif [[ "${anykernel_dir}" == *"-noksu" ]]; then
+                [[ -f "${dtbo_img}" ]] && cp -f -- "${dtbo_img}" "${device_dir}/dtbo_noksu.img"
+                patch_kernel "${kernel_file}" "${dtb_file}" "boot_noksu.img" || return 1
+                blue "生成内核boot_noksu.img" "New boot_noksu.img generated"
+            else
+                if [[ -z "${explicit_dtbo}" && -f "${dtbo_img}" ]]; then
+                    cp -f -- "${dtbo_img}" "${device_dir}/dtbo_custom.img"
+                fi
+                patch_kernel "${kernel_file}" "${dtb_file}" "boot_custom.img" || return 1
+                blue "生成内核boot_custom.img完毕" "New boot_custom.img generated"
+            fi
+        fi
+        if [[ -d "${anykernel_dir}" ]]; then
+            rm -rf -- "${anykernel_dir}"
+        fi
+    done
+    return 0
+}
+
+_port::extract_image_from_zip() {
+    local zip_path="${1:-}"
+    local preferred_name="${2:-}"
+    local dest_img="${3:-}"
+    local tmp_extract="${work_dir}/tmp/custom-img-extract"
+    local found_img=""
+
+    [[ -f "${zip_path}" && -n "${dest_img}" ]] || return 1
+    rm -rf -- "${tmp_extract}"
+    mkdir -p "${tmp_extract}" || return 1
+
+    if ! unzip -qo "${zip_path}" -d "${tmp_extract}" >/dev/null 2>&1; then
+        rm -rf -- "${tmp_extract}"
+        return 1
+    fi
+
+    if [[ -n "${preferred_name}" ]]; then
+        found_img=$(find "${tmp_extract}" -type f -name "${preferred_name}" -print -quit)
+    fi
+    if [[ -z "${found_img}" || ! -f "${found_img}" ]]; then
+        found_img=$(find "${tmp_extract}" -type f -name "*.img" -print -quit)
+    fi
+    if [[ -z "${found_img}" || ! -f "${found_img}" ]]; then
+        rm -rf -- "${tmp_extract}"
+        return 1
+    fi
+
+    cp -f -- "${found_img}" "${dest_img}" || {
+        rm -rf -- "${tmp_extract}"
+        return 1
+    }
+    rm -rf -- "${tmp_extract}"
+    return 0
+}
+
+_port::stage_single_custom_partition_image() {
+    local label="${1:-}"
+    local preferred_name="${2:-}"
+    local explicit_path="${3:-}"
+    local device_img="${4:-}"
+    local device_zip="${5:-}"
+    local dest_img="${6:-}"
+
+    if [[ -n "${explicit_path}" ]]; then
+        if [[ ! -f "${explicit_path}" ]]; then
+            error "找不到指定的自定义 ${label} 镜像: ${explicit_path}" "Custom ${label} image not found: ${explicit_path}"
+            return 1
+        fi
+        blue "使用自定义 ${label} 镜像: ${explicit_path}" "Using custom ${label} image: ${explicit_path}"
+        if [[ "${explicit_path}" == *.zip ]] || unzip -l "${explicit_path}" >/dev/null 2>&1; then
+            if ! _port::extract_image_from_zip "${explicit_path}" "${preferred_name}" "${dest_img}"; then
+                error "自定义 ${label} 压缩包中未找到有效镜像: ${explicit_path}" "No valid image found in custom ${label} archive: ${explicit_path}"
+                return 1
+            fi
+        else
+            cp -f -- "${explicit_path}" "${dest_img}" || return 1
+        fi
+    elif [[ -f "${device_img}" ]]; then
+        blue "使用设备目录 ${label} 镜像: ${device_img}" "Using device ${label} image: ${device_img}"
+        cp -f -- "${device_img}" "${dest_img}" || return 1
+    elif [[ -f "${device_zip}" ]]; then
+        blue "使用设备目录 ${label} 压缩包: ${device_zip}" "Using device ${label} archive: ${device_zip}"
+        if ! _port::extract_image_from_zip "${device_zip}" "${preferred_name}" "${dest_img}"; then
+            error "设备目录 ${label} 压缩包中未找到有效镜像: ${device_zip}" "No valid image found in device ${label} archive: ${device_zip}"
+            return 1
+        fi
+    fi
+    return 0
+}
+
+_port::stage_custom_recovery() {
+    local device_dir="${work_dir}/devices/${base_product_device}"
+    local images_dir="${work_dir}/build/baserom/images"
+    local explicit_recovery="${PORT_CUSTOM_RECOVERY:-}"
+    local explicit_vendor_boot="${PORT_CUSTOM_VENDOR_BOOT:-}"
+
+    mkdir -p "${images_dir}" || return 1
+
+    _port::stage_single_custom_partition_image \
+        "recovery" \
+        "recovery.img" \
+        "${explicit_recovery}" \
+        "${device_dir}/recovery.img" \
+        "${device_dir}/recovery.zip" \
+        "${images_dir}/recovery.img" || return 1
+
+    _port::stage_single_custom_partition_image \
+        "vendor_boot" \
+        "vendor_boot.img" \
+        "${explicit_vendor_boot}" \
+        "${device_dir}/vendor_boot.img" \
+        "${device_dir}/vendor_boot.zip" \
+        "${images_dir}/vendor_boot.img" || return 1
+
+    return 0
 }
 
 # Version comparison: ver_gte <current> <target>.

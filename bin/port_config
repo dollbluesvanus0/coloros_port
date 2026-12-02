@@ -56,6 +56,15 @@ reusabe_partition_list=my_bigball my_heytap my_stock my_region product
 # capabilities; use an explicit environment/device override when required.
 enable_ksu=false
 
+# Кастомное ядро / Custom kernel (AnyKernel3 .zip, raw Image, or boot.img; PORT_CUSTOM_KERNEL overrides)
+custom_kernel=
+# Кастомный dtbo.img / Custom dtbo.img (PORT_CUSTOM_DTBO overrides)
+custom_dtbo=
+# Кастомное рекавери / Custom recovery.img (PORT_CUSTOM_RECOVERY overrides)
+custom_recovery=
+# Кастомный vendor_boot.img / Custom vendor_boot.img (PORT_CUSTOM_VENDOR_BOOT overrides)
+custom_vendor_boot=
+
 # KernelSU GitHub 仓库配置 (可选)
 # KernelSU GitHub repository configuration (optional)
 # ksu_repo_owner=tiann

@@ -157,6 +157,14 @@ ddr_type="$(port_config_get ddr_type '')"
 reusabe_partition_list="$(port_config_get reusabe_partition_list '')"
 remove_data_encryption="$(port_config_get remove_data_encryption false)"
 enable_ksu="$(port_config_get enable_ksu false)"
+custom_kernel="$(_port::resolve_input_path "${PORT_CUSTOM_KERNEL:-$(port_config_get custom_kernel '')}")"
+custom_dtbo="$(_port::resolve_input_path "${PORT_CUSTOM_DTBO:-$(port_config_get custom_dtbo '')}")"
+custom_recovery="$(_port::resolve_input_path "${PORT_CUSTOM_RECOVERY:-$(port_config_get custom_recovery '')}")"
+custom_vendor_boot="$(_port::resolve_input_path "${PORT_CUSTOM_VENDOR_BOOT:-$(port_config_get custom_vendor_boot '')}")"
+export PORT_CUSTOM_KERNEL="${custom_kernel}"
+export PORT_CUSTOM_DTBO="${custom_dtbo}"
+export PORT_CUSTOM_RECOVERY="${custom_recovery}"
+export PORT_CUSTOM_VENDOR_BOOT="${custom_vendor_boot}"
 ksu_repo_owner="$(port_config_get ksu_repo_owner tiann)"
 ksu_repo_name="$(port_config_get ksu_repo_name KernelSU)"
 ksu_manager_run_id="$(port_config_get ksu_manager_run_id 44884831714)"
@@ -2426,58 +2434,12 @@ fi
 
 anykernel_device_dir="${work_dir}/devices/${base_product_device}"
 _port::clear_anykernel_outputs "${anykernel_device_dir}" || exit 1
+_port::stage_custom_kernel || exit 1
 
-# Kernel integration is opt-in.  A stale boot_ksu/boot_noksu artifact from an
+# KernelSU patching is opt-in. A stale boot_ksu/boot_noksu artifact from an
 # earlier run must never be selected when enable_ksu is false.
 if [[ "${enable_ksu}" == "true" ]]; then
     blue "启用 KernelSU 支持..." "Enabling KernelSU support..."
-    mkdir -p "${work_dir}/tmp" "${anykernel_device_dir}" || exit 1
-    rm -rf -- \
-        "${work_dir}/tmp/anykernel" \
-        "${work_dir}/tmp/anykernel-ksu" \
-        "${work_dir}/tmp/anykernel-noksu"
-
-    while IFS= read -r -d '' zip; do
-        if unzip -l "${zip}" | grep -q "anykernel.sh"; then
-            blue "检查到第三方内核压缩包 ${zip} [AnyKernel类型]" "Custom Kernel zip ${zip} detected [Anykernel]"
-            anykernel_variant="$(_port::anykernel_variant_for_zip "${zip}")"
-            if ! unzip -qo "${zip}" -d "${work_dir}/tmp/anykernel-${anykernel_variant}" > /dev/null 2>&1; then
-                yellow "AnyKernel 压缩包解压失败，跳过 ${zip}" "Failed to extract AnyKernel archive; skipping ${zip}"
-                rm -rf -- "${work_dir}/tmp/anykernel-${anykernel_variant}"
-            fi
-        fi
-    done < <(find "${work_dir}/devices/${base_product_device}/" -type f -name "*.zip" -print0)
-
-    for anykernel_dir in \
-        "${work_dir}/tmp/anykernel" \
-        "${work_dir}/tmp/anykernel-ksu" \
-        "${work_dir}/tmp/anykernel-noksu"; do
-        if [[ -d "${anykernel_dir}" ]]; then
-            blue "开始整合第三方内核进boot.img" "Start integrating custom kernel into boot.img"
-            kernel_file=$(find "${anykernel_dir}" -type f -name "Image" -print -quit)
-            dtb_file=$(find "${anykernel_dir}" -type f -name "dtb" -print -quit)
-            dtbo_img=$(find "${anykernel_dir}" -type f -name "dtbo.img" -print -quit)
-            if [[ -z "${kernel_file}" || ! -f "${kernel_file}" ]]; then
-                yellow "AnyKernel 压缩包缺少 Image，跳过内核整合" "AnyKernel archive has no Image; skipping kernel integration"
-                rm -rf -- "${anykernel_dir}"
-                continue
-            fi
-            if [[ "${anykernel_dir}" == *"-ksu" ]]; then
-                [[ -f "${dtbo_img}" ]] && cp -f -- "${dtbo_img}" "${anykernel_device_dir}/dtbo_ksu.img"
-                patch_kernel "${kernel_file}" "${dtb_file}" "boot_ksu.img"
-                blue "生成内核boot_ksu.img完毕" "New boot_ksu.img generated"
-            elif [[ "${anykernel_dir}" == *"-noksu" ]]; then
-                [[ -f "${dtbo_img}" ]] && cp -f -- "${dtbo_img}" "${anykernel_device_dir}/dtbo_noksu.img"
-                patch_kernel "${kernel_file}" "${dtb_file}" "boot_noksu.img"
-                blue "生成内核boot_noksu.img" "New boot_noksu.img generated"
-            else
-                [[ -f "${dtbo_img}" ]] && cp -f -- "${dtbo_img}" "${anykernel_device_dir}/dtbo_custom.img"
-                patch_kernel "${kernel_file}" "${dtb_file}" "boot_custom.img"
-                blue "生成内核boot_custom.img完毕" "New boot_custom.img generated"
-            fi
-        fi
-        [[ -d "${anykernel_dir}" ]] && rm -rf -- "${anykernel_dir}"
-    done
 
     # Determine the target image and KMI before invoking the modern KSU
     # helpers.  They perform their own unpack/repack checks and leave the
@@ -2703,13 +2665,7 @@ if [[ ${#_vbmeta_imgs[@]} -gt 0 ]]; then
         exit "${_vbmeta_rc}"
     fi
 fi
-if [[ -f devices/${base_product_device}/recovery.img ]]; then
-  cp -rf devices/${base_product_device}/recovery.img build/baserom/images/
-fi
-
-if [[ -f devices/${base_product_device}/vendor_boot.img ]]; then
-  cp -rf devices/${base_product_device}/vendor_boot.img build/baserom/images/
-fi
+_port::stage_custom_recovery || exit 1
 
 if [[ -f devices/${base_product_device}/abl.img ]]; then
   cp -rf devices/${base_product_device}/abl.img build/portrom/images/
@@ -2751,6 +2707,11 @@ if [[ $pack_method == "stock" ]];then
     if [[ -d build/baserom/firmware-update ]];then
         bootimg=$(find build/baserom/ -name "boot.img")
         cp -rf $bootimg out/target/product/${base_product_device}/IMAGES/
+        for extra_img in recovery.img vendor_boot.img; do
+            if [[ -f "build/baserom/images/${extra_img}" ]]; then
+                cp -f "build/baserom/images/${extra_img}" out/target/product/${base_product_device}/IMAGES/
+            fi
+        done
     else
         if [[ -f build/baserom/images/init_boot-kernelsu.img ]];then
             mv build/baserom/images/init_boot-kernelsu.img build/baserom/images/init_boot.img
@@ -3038,6 +2999,11 @@ else
     fi
     if [[ $is_ab_device = "false" ]];then
         mv -f build/baserom/firmware-update/*.img out/${os_type}_${rom_version}/firmware-update 2>/dev/null || true
+        for extra_img in recovery.img vendor_boot.img; do
+            if [[ -f "build/baserom/images/${extra_img}" ]]; then
+                cp -f "build/baserom/images/${extra_img}" out/${os_type}_${rom_version}/firmware-update/
+            fi
+        done
         rm -rf out/${os_type}_${rom_version}/firmware-update/*reserve* out/${os_type}_${rom_version}/firmware-update/*_dlkm.img
         for fwimg in $(ls out/${os_type}_${rom_version}/firmware-update |cut -d "." -f 1 |grep -vE "super|cust|preloader");do
             if [[ $fwimg == *"xbl"* ]] || [[ $fwimg == *"dtbo"* ]] || [[ $fwimg == *"reserve"* ]] || [[ $fwimg == "boot" ]] || [[ $fwimg == boot_* ]] || [[ $fwimg == init_boot-* ]] || [[ $fwimg == *_dlkm ]];then
