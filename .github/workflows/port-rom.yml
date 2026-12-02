@@ -33,6 +33,10 @@ on:
         options:
           - ota
           - fastboot
+      ota_pre_device:
+        description: Optional pre-device override in OTA metadata (e.g. rmx3301 or RED8ACL1)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -215,6 +219,7 @@ jobs:
           PACK_METHOD: ${{ inputs.pack_method }}
           SECOND_PORT_ROM_URL: ${{ env.SECOND_PORT_ROM_URL }}
           PORT_PARTS: ${{ inputs.port_parts }}
+          PORT_OTA_PRE_DEVICE: ${{ inputs.ota_pre_device }}
         run: |
           set -euo pipefail
           args=("$PWD/build/ci-inputs/base.zip" "$PWD/build/ci-inputs/port.zip")
