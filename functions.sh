@@ -1045,9 +1045,11 @@ patch_kernel() {
     fi
 
     #############################
-    ### 2. Patch vendor_boot.img (when present) ###
-    local vendor_boot
-    vendor_boot=$(find "${work_dir}/build/baserom/" -name vendor_boot.img | head -n 1)
+    ### 2. Patch vendor_boot.img (only when replacing dtb) ###
+    local vendor_boot=""
+    if [[ -n "${dtb_file:-}" && -f "${dtb_file}" ]]; then
+        vendor_boot=$(find "${work_dir}/build/baserom/" -name vendor_boot.img | head -n 1)
+    fi
     if [ -n "$vendor_boot" ]; then
         blue "检测到 vendor_boot.img 开始处理 vendor_boot 镜像" "vendor_boot detected, patching..."
         vendor_boot_tmp=$tmp_dir/vendor_boot_tmp

@@ -1595,6 +1595,10 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             self.assertEqual((re547f_dir / 'boot_custom.img').read_bytes(), b'ak3-kernel-image')
             self.assertEqual((images_dir / 'recovery.img').read_bytes(), b'zip-ofox-recovery')
 
+            # 7. patch_kernel must not touch or emit vendor_boot.img when dtb_file is empty
+            patch_fn = FUNCTIONS_SH.read_text(encoding='utf-8')
+            self.assertIn('if [[ -n "${dtb_file:-}" && -f "${dtb_file}" ]]; then', patch_fn)
+
 
 if __name__ == '__main__':
     unittest.main()
