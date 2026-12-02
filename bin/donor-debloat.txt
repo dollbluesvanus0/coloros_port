@@ -92,7 +92,6 @@ my_stock/del-app/OppoTranslation
 my_stock/del-app/RMCommCN
 my_stock/del-app/RMStoreCN
 my_stock/del-app/RMrealmeLinkExp_region
-my_stock/priv-app/FindMyPhone
 my_stock/priv-app/KeKeAppDetail
 my_stock/priv-app/KeKeMarket
 my_stock/priv-app/KeKeOplusThemeStore-CN
