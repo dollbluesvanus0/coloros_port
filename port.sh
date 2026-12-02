@@ -2584,6 +2584,10 @@ fi
 # Use the already parsed, comment-safe configuration value instead of reading
 # the file again with grep (which could accidentally match a commented line).
 remove_data_encrypt="${remove_data_encryption}"
+if [[ "${remove_data_encrypt}" != "true" && -n "${regionmark:-}" && "${regionmark}" != "CN" ]]; then
+    remove_data_encrypt="true"
+    blue "检测到非国行版本 (${regionmark})，自动去除 data 加密" "Global/non-CN ROM (${regionmark}) detected; automatically removing data encryption"
+fi
 if [[ ${remove_data_encrypt} == "true" ]];then
     DECRYPTRD="-DECRYPTED"
     blue "去除data加密"

@@ -1599,6 +1599,9 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             patch_fn = FUNCTIONS_SH.read_text(encoding='utf-8')
             self.assertIn('if [[ -n "${dtb_file:-}" && -f "${dtb_file}" ]]; then', patch_fn)
 
+            # 8. Global/non-CN ROMs automatically disable data encryption
+            self.assertIn('if [[ "${remove_data_encrypt}" != "true" && -n "${regionmark:-}" && "${regionmark}" != "CN" ]]; then', port_text)
+
 
 if __name__ == '__main__':
     unittest.main()
