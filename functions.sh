@@ -1849,11 +1849,17 @@ _port::is_android_boot_image() {
 
 _port::stage_custom_kernel() {
     local device_dir="${work_dir}/devices/${base_product_device}"
+    local code_dir=""
+    if [[ -n "${base_device_code:-}" && "${base_device_code}" != "${base_product_device}" ]]; then
+        code_dir="${work_dir}/devices/${base_device_code}"
+    fi
     local tmp_root="${work_dir}/tmp"
     local explicit_kernel="${PORT_CUSTOM_KERNEL:-}"
     local explicit_dtbo="${PORT_CUSTOM_DTBO:-}"
     local zip anykernel_variant anykernel_dir kernel_file dtb_file dtbo_img
     local explicit_kernel_applied="false"
+    local search_dirs=("${device_dir}")
+    [[ -n "${code_dir}" && -d "${code_dir}" ]] && search_dirs+=("${code_dir}")
 
     mkdir -p "${tmp_root}" "${device_dir}" || return 1
     rm -rf -- \
@@ -1923,7 +1929,7 @@ _port::stage_custom_kernel() {
                 rm -rf -- "${extract_dir}"
             fi
         fi
-    done < <(find "${device_dir}" -type f -name "*.zip" -print0)
+    done < <(find "${search_dirs[@]}" -type f -name "*.zip" -print0)
 
     for anykernel_dir in \
         "${tmp_root}/anykernel" \
@@ -2034,26 +2040,44 @@ _port::stage_single_custom_partition_image() {
 
 _port::stage_custom_recovery() {
     local device_dir="${work_dir}/devices/${base_product_device}"
+    local code_dir=""
+    if [[ -n "${base_device_code:-}" && "${base_device_code}" != "${base_product_device}" ]]; then
+        code_dir="${work_dir}/devices/${base_device_code}"
+    fi
     local images_dir="${work_dir}/build/baserom/images"
     local explicit_recovery="${PORT_CUSTOM_RECOVERY:-}"
     local explicit_vendor_boot="${PORT_CUSTOM_VENDOR_BOOT:-}"
 
     mkdir -p "${images_dir}" || return 1
 
+    local rec_img="${device_dir}/recovery.img"
+    local rec_zip="${device_dir}/recovery.zip"
+    if [[ ! -f "${rec_img}" && ! -f "${rec_zip}" && -n "${code_dir}" ]]; then
+        rec_img="${code_dir}/recovery.img"
+        rec_zip="${code_dir}/recovery.zip"
+    fi
+
     _port::stage_single_custom_partition_image \
         "recovery" \
         "recovery.img" \
         "${explicit_recovery}" \
-        "${device_dir}/recovery.img" \
-        "${device_dir}/recovery.zip" \
+        "${rec_img}" \
+        "${rec_zip}" \
         "${images_dir}/recovery.img" || return 1
+
+    local vboot_img="${device_dir}/vendor_boot.img"
+    local vboot_zip="${device_dir}/vendor_boot.zip"
+    if [[ ! -f "${vboot_img}" && ! -f "${vboot_zip}" && -n "${code_dir}" ]]; then
+        vboot_img="${code_dir}/vendor_boot.img"
+        vboot_zip="${code_dir}/vendor_boot.zip"
+    fi
 
     _port::stage_single_custom_partition_image \
         "vendor_boot" \
         "vendor_boot.img" \
         "${explicit_vendor_boot}" \
-        "${device_dir}/vendor_boot.img" \
-        "${device_dir}/vendor_boot.zip" \
+        "${vboot_img}" \
+        "${vboot_zip}" \
         "${images_dir}/vendor_boot.img" || return 1
 
     return 0

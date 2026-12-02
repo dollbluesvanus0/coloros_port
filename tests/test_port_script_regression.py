@@ -1566,6 +1566,35 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             )
             self.assertNotEqual(res_missing.returncode, 0)
 
+            # 6. Fallback to base_device_code (RMX3300) when base_product_device (RE547F) differs
+            re547f_dir = port_root / 'devices' / 'RE547F'
+            re547f_dir.mkdir(parents=True, exist_ok=True)
+            (device_dir / 'boot_custom.img').unlink(missing_ok=True)
+            (device_dir / 'dtbo_custom.img').unlink(missing_ok=True)
+            (device_dir / 'recovery.img').unlink(missing_ok=True)
+            (images_dir / 'recovery.img').unlink(missing_ok=True)
+            res_fallback = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                work_dir="{port_root.as_posix()}"
+                base_product_device="RE547F"
+                base_device_code="RMX3300"
+                enable_ksu="false"
+                PORT_CUSTOM_KERNEL=""
+                PORT_CUSTOM_DTBO=""
+                PORT_CUSTOM_RECOVERY=""
+                PORT_CUSTOM_VENDOR_BOOT=""
+                patch_kernel() {{
+                    cp -f -- "$1" "${{work_dir}}/devices/${{base_product_device}}/$3"
+                }}
+                _port::stage_custom_kernel || exit 2
+                _port::stage_custom_recovery || exit 3
+                '''
+            )
+            self.assertEqual(res_fallback.returncode, 0, res_fallback.stdout + res_fallback.stderr)
+            self.assertEqual((re547f_dir / 'boot_custom.img').read_bytes(), b'ak3-kernel-image')
+            self.assertEqual((images_dir / 'recovery.img').read_bytes(), b'zip-ofox-recovery')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -64,8 +64,8 @@ custom_dtbo=
 custom_recovery=
 # Кастомный vendor_boot.img / Custom vendor_boot.img (PORT_CUSTOM_VENDOR_BOOT overrides)
 custom_vendor_boot=
-# Переопределение pre-device в OTA metadata (например rmx3301 или RED8ACL1; PORT_OTA_PRE_DEVICE переопределяет)
-ota_pre_device=
+# Переопределение pre-device в OTA metadata (например RED8ACL1 или ferrarri; PORT_OTA_PRE_DEVICE переопределяет)
+ota_pre_device=RED8ACL1
 
 # KernelSU GitHub 仓库配置 (可选)
 # KernelSU GitHub repository configuration (optional)
