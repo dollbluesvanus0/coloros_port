@@ -1685,6 +1685,52 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             self.assertEqual(res32.returncode, 0, res32.stdout + res32.stderr)
             self.assertEqual(vb32.read_text(encoding='utf-8'), vb32_orig)
 
+    def test_relocate_cust_overlays_prevents_zygote_fd_allowlist_crash(self):
+        port_text = PORT_SH.read_text(encoding='utf-8')
+        self.assertIn('_port::relocate_cust_overlays "${work_dir}/build/portrom/images" "${regionmark:-}"', port_text)
+
+        with tempfile.TemporaryDirectory() as td:
+            img_root = Path(td) / 'build' / 'portrom' / 'images'
+            (img_root / 'my_region').mkdir(parents=True)
+            (img_root / 'my_region' / 'build.prop').write_text('ro.oplus.pipeline.region=ROW\n', encoding='utf-8')
+
+            existing_common = img_root / 'my_product' / 'overlay' / 'OplusGmsConfigOverlayCommon' / 'OplusGmsConfigOverlayCommon.apk'
+            existing_common.parent.mkdir(parents=True)
+            existing_common.write_bytes(b'existing-common')
+
+            dup_common = img_root / 'my_product' / 'cust' / 'ROW' / 'overlay' / 'OplusGmsConfigOverlayCommon' / 'OplusGmsConfigOverlayCommon.apk'
+            dup_common.parent.mkdir(parents=True)
+            dup_common.write_bytes(b'dup-common')
+
+            row_only = img_root / 'my_product' / 'cust' / 'ROW' / 'overlay' / 'RegionOnlyOverlay' / 'RegionOnlyOverlay.apk'
+            row_only.parent.mkdir(parents=True)
+            row_only.write_bytes(b'row-only')
+
+            keep_xml = img_root / 'my_product' / 'cust' / 'ROW' / 'etc' / 'permissions' / 'keep.xml'
+            keep_xml.parent.mkdir(parents=True)
+            keep_xml.write_text('<keep/>\n', encoding='utf-8')
+
+            eu_only = img_root / 'my_product' / 'cust' / 'EUEX' / 'overlay' / 'EuOnlyOverlay' / 'EuOnlyOverlay.apk'
+            eu_only.parent.mkdir(parents=True)
+            eu_only.write_bytes(b'eu-only')
+
+            res = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                _port::relocate_cust_overlays "{img_root.as_posix()}" "" || exit 2
+                '''
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(existing_common.read_bytes(), b'existing-common')
+            self.assertEqual(
+                (img_root / 'my_product' / 'overlay' / 'RegionOnlyOverlay' / 'RegionOnlyOverlay.apk').read_bytes(),
+                b'row-only',
+            )
+            self.assertFalse((img_root / 'my_product' / 'cust' / 'ROW' / 'overlay').exists())
+            self.assertFalse((img_root / 'my_product' / 'cust' / 'EUEX' / 'overlay').exists())
+            self.assertEqual(keep_xml.read_text(encoding='utf-8'), '<keep/>\n')
+            self.assertFalse((img_root / 'my_product' / 'overlay' / 'EuOnlyOverlay').exists())
+
 
 if __name__ == '__main__':
     unittest.main()

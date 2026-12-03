@@ -2558,6 +2558,10 @@ if ! _port::patch_legacy_init_services; then
     error "旧 vendor init 服务兼容修复失败" "Legacy vendor init services compatibility fix failed"
     exit 1
 fi
+if ! _port::relocate_cust_overlays "${work_dir}/build/portrom/images" "${regionmark:-}"; then
+    error "迁移 cust/*/overlay 失败" "Failed to relocate cust/*/overlay"
+    exit 1
+fi
 
 #添加erofs文件系统fstab
 # if [ ${pack_type} == "EROFS" ];then

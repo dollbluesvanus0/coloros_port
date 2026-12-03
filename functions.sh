@@ -2116,6 +2116,57 @@ _port::convert_vendor_to_64bit_only() {
     return 0
 }
 
+_port::relocate_cust_overlays() {
+    local images_root="${1:-${work_dir}/build/portrom/images}"
+    local active_region="${2:-${regionmark:-}}"
+    local pipeline_region=""
+    local prop_file part reg src_overlay entry base_name cust_overlay_dir
+    local regions=()
+    local cleaned=0
+
+    for prop_file in \
+        "${images_root}/my_region/build.prop" \
+        "${images_root}/my_manifest/build.prop" \
+        "${images_root}/my_product/build.prop"; do
+        if [[ -f "${prop_file}" ]]; then
+            pipeline_region="$(grep -m1 '^ro\.oplus\.pipeline\.region=' "${prop_file}" 2>/dev/null | cut -d '=' -f2 | tr -d '\r')"
+            [[ -n "${pipeline_region}" ]] && break
+        fi
+    done
+
+    [[ -n "${active_region}" ]] && regions+=("${active_region}")
+    if [[ -n "${pipeline_region}" && "${pipeline_region}" != "${active_region}" ]]; then
+        regions+=("${pipeline_region}")
+    fi
+
+    for part in my_product my_region my_stock my_carrier my_bigball my_heytap my_preload my_engineering; do
+        [[ -d "${images_root}/${part}/cust" ]] || continue
+
+        for reg in "${regions[@]}"; do
+            src_overlay="${images_root}/${part}/cust/${reg}/overlay"
+            [[ -d "${src_overlay}" ]] || continue
+            mkdir -p "${images_root}/${part}/overlay" || return 1
+            while IFS= read -r -d '' entry; do
+                base_name="$(basename -- "${entry}")"
+                if [[ ! -e "${images_root}/${part}/overlay/${base_name}" ]]; then
+                    cp -a -- "${entry}" "${images_root}/${part}/overlay/${base_name}" || return 1
+                fi
+            done < <(find "${src_overlay}" -mindepth 1 -maxdepth 1 -print0)
+        done
+
+        while IFS= read -r -d '' cust_overlay_dir; do
+            rm -rf -- "${cust_overlay_dir}" || return 1
+            cleaned=$((cleaned + 1))
+        done < <(find "${images_root}/${part}/cust" -mindepth 2 -maxdepth 2 -type d -name "overlay" -print0)
+    done
+
+    if (( cleaned > 0 )); then
+        blue "已迁移并清理 ${cleaned} 个 cust/*/overlay 目录以避免 Zygote fd allowlist 崩溃" \
+             "Relocated and cleaned ${cleaned} cust/*/overlay directory(ies) to prevent Zygote fd allowlist crash"
+    fi
+    return 0
+}
+
 # Version comparison: ver_gte <current> <target>.
 # Returns 0 (true) when current >= target, otherwise 1 (false).
 # Usage: if ver_gte $port_oplusrom_version 16.1.0; then ...
