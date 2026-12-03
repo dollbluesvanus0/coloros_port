@@ -895,11 +895,8 @@ else
 
 fi
 
-if [[ ! -f build/portrom/images/system/system/bin/app_process32 && -n "$vendor_cpu_abilist32" ]]; then
-    blue "64bit only protrom detected. convert vendor to 64bit-only  "
-    sed -i "s/ro.vendor.product.cpu.abilist=.*/ro.vendor.product.cpu.abilist=arm64-v8a/g" build/portrom/images/vendor/build.prop
-    sed -i "s/ro.vendor.product.cpu.abilist32=.*/ro.vendor.product.cpu.abilist32=/g" build/portrom/images/vendor/build.prop
-    sed -i "s/ro.zygote=.*/ro.zygote=zygote64/g" build/portrom/images/vendor/default.prop
+if [[ ! -f build/portrom/images/system/system/bin/app_process32 || ! -f build/portrom/images/system/system/etc/init/hw/init.zygote64_32.rc ]]; then
+    _port::convert_vendor_to_64bit_only "${work_dir}/build/portrom/images" || exit 1
     #cp -rfv devices/32-libs/* build/portrom/images/
 fi
 
@@ -944,8 +941,8 @@ if [[ $base_android_version -le 14 ]];then
         done
     done
 fi
-# OOS 16 mixed port
-if [[ -n $vendor_cpu_abilist32 ]] ;then
+# OOS 16 mixed port: only drop ro.zygote=zygote64 when the donor actually supports 32-bit zygote.
+if [[ -n $vendor_cpu_abilist32 && -f build/portrom/images/system/system/bin/app_process32 && -f build/portrom/images/system/system/etc/init/hw/init.zygote64_32.rc ]]; then
     sed -i "/ro.zygote=zygote64/d" build/portrom/images/my_manifest/build.prop
 fi
 #其他机型可能没有default.prop

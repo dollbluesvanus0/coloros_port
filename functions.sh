@@ -2085,6 +2085,37 @@ _port::stage_custom_recovery() {
     return 0
 }
 
+_port::convert_vendor_to_64bit_only() {
+    local images_root="${1:-${work_dir}/build/portrom/images}"
+    local prop_file
+
+    if [[ -f "${images_root}/system/system/bin/app_process32" && -f "${images_root}/system/system/etc/init/hw/init.zygote64_32.rc" ]]; then
+        return 0
+    fi
+
+    blue "64bit only portrom detected. Converting vendor/odm props to 64bit-only" "64bit only portrom detected. Converting vendor/odm props to 64bit-only"
+
+    for dir in "${images_root}/vendor" "${images_root}/odm"; do
+        [[ -d "${dir}" ]] || continue
+        while IFS= read -r -d '' prop_file; do
+            sed -i -E 's/^ro\.vendor\.product\.cpu\.abilist=.*/ro.vendor.product.cpu.abilist=arm64-v8a/' "${prop_file}" || return 1
+            sed -i -E 's/^ro\.vendor\.product\.cpu\.abilist32=.*/ro.vendor.product.cpu.abilist32=/' "${prop_file}" || return 1
+            sed -i -E 's/^ro\.odm\.product\.cpu\.abilist=.*/ro.odm.product.cpu.abilist=arm64-v8a/' "${prop_file}" || return 1
+            sed -i -E 's/^ro\.odm\.product\.cpu\.abilist32=.*/ro.odm.product.cpu.abilist32=/' "${prop_file}" || return 1
+            sed -i -E 's/^ro\.zygote=.*/ro.zygote=zygote64/' "${prop_file}" || return 1
+        done < <(find "${dir}" -type f -name "*.prop" -print0)
+    done
+
+    if [[ -f "${images_root}/vendor/build.prop" ]]; then
+        if ! grep -q '^ro\.zygote=zygote64$' "${images_root}/vendor/build.prop" 2>/dev/null && \
+           ! grep -q '^ro\.zygote=zygote64$' "${images_root}/vendor/default.prop" 2>/dev/null; then
+            printf 'ro.zygote=zygote64\n' >> "${images_root}/vendor/build.prop" || return 1
+        fi
+    fi
+
+    return 0
+}
+
 # Version comparison: ver_gte <current> <target>.
 # Returns 0 (true) when current >= target, otherwise 1 (false).
 # Usage: if ver_gte $port_oplusrom_version 16.1.0; then ...

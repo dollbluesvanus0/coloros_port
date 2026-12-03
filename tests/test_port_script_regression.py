@@ -1602,6 +1602,89 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             # 8. Global/non-CN ROMs automatically disable data encryption
             self.assertIn('if [[ "${remove_data_encrypt}" != "true" && -n "${regionmark:-}" && "${regionmark}" != "CN" ]]; then', port_text)
 
+    def test_convert_vendor_to_64bit_only_rewrites_all_vendor_and_odm_props(self):
+        port_text = PORT_SH.read_text(encoding='utf-8')
+        self.assertIn('_port::convert_vendor_to_64bit_only "${work_dir}/build/portrom/images"', port_text)
+        self.assertIn(
+            'if [[ -n $vendor_cpu_abilist32 && -f build/portrom/images/system/system/bin/app_process32 && -f build/portrom/images/system/system/etc/init/hw/init.zygote64_32.rc ]]; then',
+            port_text,
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+
+            # Case 1: 64-bit-only donor (init.zygote64.rc present, no app_process32 / init.zygote64_32.rc)
+            img64 = root / 'rom64' / 'images'
+            (img64 / 'system' / 'system' / 'etc' / 'init' / 'hw').mkdir(parents=True)
+            (img64 / 'system' / 'system' / 'etc' / 'init' / 'hw' / 'init.zygote64.rc').write_text('# z64\n', encoding='utf-8')
+            (img64 / 'vendor').mkdir(parents=True)
+            (img64 / 'odm' / 'etc').mkdir(parents=True)
+
+            v_build = img64 / 'vendor' / 'build.prop'
+            v_default = img64 / 'vendor' / 'default.prop'
+            o_build = img64 / 'odm' / 'etc' / 'build.prop'
+
+            v_build.write_text(
+                '\n'.join([
+                    'ro.zygote=zygote64_32',
+                    '#ro.zygote?=zygote32',
+                    'ro.vendor.product.cpu.abilist=arm64-v8a,armeabi-v7a',
+                    'ro.vendor.product.cpu.abilist32=armeabi-v7a',
+                ]) + '\n',
+                encoding='utf-8',
+            )
+            v_default.write_text('ro.zygote=zygote64_32\n', encoding='utf-8')
+            o_build.write_text(
+                '\n'.join([
+                    'ro.odm.product.cpu.abilist=arm64-v8a,armeabi-v7a',
+                    'ro.odm.product.cpu.abilist32=armeabi-v7a',
+                    'ro.zygote=zygote64_32',
+                ]) + '\n',
+                encoding='utf-8',
+            )
+
+            res64 = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                _port::convert_vendor_to_64bit_only "{img64.as_posix()}" || exit 2
+                '''
+            )
+            self.assertEqual(res64.returncode, 0, res64.stdout + res64.stderr)
+
+            vb_text = v_build.read_text(encoding='utf-8')
+            self.assertIn('ro.zygote=zygote64\n', vb_text)
+            self.assertNotIn('ro.zygote=zygote64_32', vb_text)
+            self.assertIn('#ro.zygote?=zygote32\n', vb_text)
+            self.assertIn('ro.vendor.product.cpu.abilist=arm64-v8a\n', vb_text)
+            self.assertIn('ro.vendor.product.cpu.abilist32=\n', vb_text)
+
+            self.assertEqual(v_default.read_text(encoding='utf-8'), 'ro.zygote=zygote64\n')
+
+            ob_text = o_build.read_text(encoding='utf-8')
+            self.assertIn('ro.odm.product.cpu.abilist=arm64-v8a\n', ob_text)
+            self.assertIn('ro.odm.product.cpu.abilist32=\n', ob_text)
+            self.assertIn('ro.zygote=zygote64\n', ob_text)
+
+            # Case 2: 32+64 donor (both app_process32 and init.zygote64_32.rc present) -> no-op
+            img32 = root / 'rom32' / 'images'
+            (img32 / 'system' / 'system' / 'bin').mkdir(parents=True)
+            (img32 / 'system' / 'system' / 'bin' / 'app_process32').write_bytes(b'elf32')
+            (img32 / 'system' / 'system' / 'etc' / 'init' / 'hw').mkdir(parents=True)
+            (img32 / 'system' / 'system' / 'etc' / 'init' / 'hw' / 'init.zygote64_32.rc').write_text('# z64_32\n', encoding='utf-8')
+            (img32 / 'vendor').mkdir(parents=True)
+            vb32 = img32 / 'vendor' / 'build.prop'
+            vb32_orig = 'ro.zygote=zygote64_32\nro.vendor.product.cpu.abilist32=armeabi-v7a\n'
+            vb32.write_text(vb32_orig, encoding='utf-8')
+
+            res32 = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                _port::convert_vendor_to_64bit_only "{img32.as_posix()}" || exit 2
+                '''
+            )
+            self.assertEqual(res32.returncode, 0, res32.stdout + res32.stderr)
+            self.assertEqual(vb32.read_text(encoding='utf-8'), vb32_orig)
+
 
 if __name__ == '__main__':
     unittest.main()
