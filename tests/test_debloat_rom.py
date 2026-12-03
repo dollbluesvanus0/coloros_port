@@ -85,6 +85,11 @@ class DebloatTests(unittest.TestCase):
             'system_ext/app/LogKit',
             'system_ext/app/OTrace',
             'product/app/DeviceStatisticsService',
+            'my_product/app/Facebook-appmanager',
+            'my_product/priv-app/PlayAutoInstallConfig_OnePlus',
+            'my_region/app/Instant',
+            'my_stock/priv-app/OPMemberShip',
+            'system_ext/priv-app/BeidouMsgService',
         ):
             self.assertIn(expected, manifest_text)
         # DRS hosts the com.oplus.framework.network.drs providers used by
