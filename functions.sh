@@ -4982,6 +4982,26 @@ _port::install_apk_to_partition() {
     fi
 }
 
+_port::is_valid_ime_apk() {
+    local apk_path="$1"
+    [[ -f "${apk_path}" ]] || return 1
+    command -v python3 >/dev/null 2>&1 || return 1
+    python3 - "${apk_path}" <<'PY'
+import sys
+import zipfile
+
+try:
+    with zipfile.ZipFile(sys.argv[1], "r") as zf:
+        data = zf.read("AndroidManifest.xml")
+except Exception:
+    raise SystemExit(1)
+
+if b"android.view.InputMethod" in data or "android.view.InputMethod".encode("utf-16le") in data:
+    raise SystemExit(0)
+raise SystemExit(1)
+PY
+}
+
 _port::ensure_phonesky_privapp_permissions() {
     local image_root="build/portrom/images"
     local perm_dir
@@ -5039,6 +5059,42 @@ _port::ensure_phonesky_privapp_permissions() {
 </permissions>
 EOF
     chmod 0644 "${target_xml}" 2>/dev/null || true
+}
+
+_port::ensure_gms_default_permissions() {
+    local image_root="build/portrom/images"
+    [[ -d "${image_root}/system_ext/etc" ]] || return 0
+
+    local perm_dir xml_file
+    for perm_dir in \
+        "${image_root}/my_product/etc/default-permissions" \
+        "${image_root}/product/etc/default-permissions" \
+        "${image_root}/system_ext/etc/default-permissions" \
+        "${image_root}/system/system/etc/default-permissions"; do
+        [[ -d "${perm_dir}" ]] || continue
+        for xml_file in "${perm_dir}"/*.xml; do
+            [[ -f "${xml_file}" ]] || continue
+            if grep -q 'package="com\.google\.android\.gms"' "${xml_file}" 2>/dev/null \
+                && grep -q 'android\.permission\.BLUETOOTH_CONNECT' "${xml_file}" 2>/dev/null; then
+                return 0
+            fi
+        done
+    done
+
+    local target_xml="${image_root}/system_ext/etc/default-permissions/default-permissions-coloros-gms.xml"
+    mkdir -p "$(dirname "${target_xml}")" || return 1
+    cat <<'EOF' > "${target_xml}"
+<?xml version="1.0" encoding="utf-8"?>
+<exceptions>
+    <exception package="com.google.android.gms">
+        <permission name="android.permission.BLUETOOTH_CONNECT" fixed="false"/>
+        <permission name="android.permission.BLUETOOTH_SCAN" fixed="false"/>
+        <permission name="android.permission.BLUETOOTH_ADVERTISE" fixed="false"/>
+    </exception>
+</exceptions>
+EOF
+    chmod 0644 "${target_xml}" 2>/dev/null || true
+    blue "已写入 GMS 蓝牙默认权限白名单" "Staged GMS Bluetooth default-permissions allowlist"
 }
 
 _port::download_apkmirror_apk() {
@@ -5258,44 +5314,68 @@ _port::install_preinstalled_apps() {
     fi
 
     if [[ "${use_keyboard}" == "true" ]]; then
-        local kb_apk=""
-        local kb_custom_url="${PORT_KEYBOARD_URL:-}"
-        kb_apk="$(_port::find_local_preinstall_apk \
-            "devices/common/apps/Gboard" \
-            "devices/common/apps/Keyboard" \
-            "devices/common/gboard" \
-            "devices/common/keyboard" \
-            "assets/preinstall/Gboard.apk" \
-            "assets/preinstall/Keyboard.apk" 2>/dev/null)" || kb_apk=""
-        if [[ -z "${kb_apk}" ]]; then
-            mkdir -p "${cache_dir}" || return 1
-            kb_apk="${cache_dir}/Gboard.apk"
-            if [[ ! -f "${kb_apk}" ]]; then
-                if [[ -n "${kb_custom_url}" ]]; then
-                    blue "从自定义链接下载 Gboard 键盘 APK..." "Downloading Gboard APK from custom URL..."
-                    _port::download_valid_apk "${kb_custom_url}" "${kb_apk}" 5000000 || rm -f -- "${kb_apk}"
-                else
-                    blue "从 APKMirror 下载 Gboard 键盘 APK..." "Downloading Gboard APK from APKMirror..."
-                    if ! _port::download_apkmirror_apk "gboard" "${kb_apk}" 5000000 "${target_sdk}"; then
-                        yellow "APKMirror 下载 Gboard 失败，尝试 Aptoide 与 APKPure..." \
-                            "APKMirror Gboard download failed; trying Aptoide and APKPure..."
-                        local kb_mirrors=()
-                        local kb_aptoide_url=""
-                        kb_aptoide_url="$(_port::resolve_aptoide_apk_url "com.google.android.inputmethod.latin" "TRUSTED" 2>/dev/null || true)"
-                        [[ -n "${kb_aptoide_url}" ]] && kb_mirrors+=("${kb_aptoide_url}")
-                        kb_mirrors+=("https://d.apkpure.com/b/APK/com.google.android.inputmethod.latin?version=latest")
-                        _port::download_apk_from_mirrors "${kb_apk}" 5000000 "${kb_mirrors[@]}" || rm -f -- "${kb_apk}"
+        local existing_gboard="" gboard_size=0 candidate_kb candidate_size=0
+        while IFS= read -r -d '' candidate_kb; do
+            candidate_size="$(wc -c < "${candidate_kb}" 2>/dev/null || printf '0')"
+            if [[ "${candidate_size}" =~ ^[0-9]+$ ]] && (( candidate_size > gboard_size )); then
+                gboard_size="${candidate_size}"
+                existing_gboard="${candidate_kb}"
+            fi
+        done < <(find "${image_root}" -type f \( -name 'LatinImeGoogle*.apk' -o -name 'Gboard*.apk' \) -print0 2>/dev/null)
+
+        if [[ "${gboard_size}" =~ ^[0-9]+$ ]] && (( gboard_size > 5000000 )) && _port::is_valid_ime_apk "${existing_gboard}"; then
+            blue "检测到完整 Gboard 输入法，保留现有 ${existing_gboard##*/}" \
+                "Full Gboard already present; keeping existing ${existing_gboard##*/}"
+            rm -rf -- "${image_root}/my_product/app/SogouInput_U_Product" "${image_root}/product/app/SogouInput_U_Product"
+        else
+            local kb_apk=""
+            local kb_custom_url="${PORT_KEYBOARD_URL:-}"
+            kb_apk="$(_port::find_local_preinstall_apk \
+                "devices/common/apps/Gboard" \
+                "devices/common/apps/Keyboard" \
+                "devices/common/gboard" \
+                "devices/common/keyboard" \
+                "assets/preinstall/Gboard.apk" \
+                "assets/preinstall/Keyboard.apk" 2>/dev/null)" || kb_apk=""
+            if [[ -z "${kb_apk}" ]]; then
+                mkdir -p "${cache_dir}" || return 1
+                kb_apk="${cache_dir}/Gboard.apk"
+                if [[ -f "${kb_apk}" ]] && ! _port::is_valid_ime_apk "${kb_apk}"; then
+                    yellow "缓存的 Gboard.apk 无效（缺少 InputMethod 服务），重新下载" \
+                        "Cached Gboard.apk is invalid (missing InputMethod service); re-downloading"
+                    rm -f -- "${kb_apk}"
+                fi
+                if [[ ! -f "${kb_apk}" ]]; then
+                    if [[ -n "${kb_custom_url}" ]]; then
+                        blue "从自定义链接下载 Gboard 键盘 APK..." "Downloading Gboard APK from custom URL..."
+                        if ! _port::download_valid_apk "${kb_custom_url}" "${kb_apk}" 5000000 || ! _port::is_valid_ime_apk "${kb_apk}"; then
+                            rm -f -- "${kb_apk}"
+                        fi
+                    else
+                        blue "从 APKMirror 下载 Gboard 键盘 APK..." "Downloading Gboard APK from APKMirror..."
+                        if ! _port::download_apkmirror_apk "gboard" "${kb_apk}" 5000000 "${target_sdk}" || ! _port::is_valid_ime_apk "${kb_apk}"; then
+                            rm -f -- "${kb_apk}"
+                            yellow "APKMirror 下载 Gboard 失败，尝试 APKPure..." \
+                                "APKMirror Gboard download failed; trying APKPure..."
+                            if ! _port::download_apk_from_mirrors "${kb_apk}" 5000000 "https://d.apkpure.com/b/APK/com.google.android.inputmethod.latin?version=latest" || ! _port::is_valid_ime_apk "${kb_apk}"; then
+                                if [[ -f "${kb_apk}" ]]; then
+                                    yellow "下载的 Gboard APK 无效（缺少 InputMethod 服务），已丢弃" \
+                                        "Downloaded Gboard APK is invalid (missing InputMethod service); discarding"
+                                fi
+                                rm -f -- "${kb_apk}"
+                            fi
+                        fi
                     fi
                 fi
             fi
-        fi
-        if [[ -f "${kb_apk}" ]]; then
-            _port::install_apk_to_partition "${kb_apk}" "Gboard" "product/app" || return 1
-            rm -rf -- "${image_root}/my_product/app/SogouInput_U_Product" "${image_root}/product/app/SogouInput_U_Product"
-            green "已预装 Gboard 并移除 SogouInput_U_Product" "Preinstalled Gboard and removed SogouInput_U_Product"
-        else
-            yellow "未能下载 Gboard，保留 SogouInput_U_Product 以免缺少输入法" \
-                "Gboard download unavailable; keeping SogouInput_U_Product"
+            if [[ -f "${kb_apk}" ]]; then
+                _port::install_apk_to_partition "${kb_apk}" "Gboard" "product/app" || return 1
+                rm -rf -- "${image_root}/my_product/app/SogouInput_U_Product" "${image_root}/product/app/SogouInput_U_Product"
+                green "已预装 Gboard 并移除 SogouInput_U_Product" "Preinstalled Gboard and removed SogouInput_U_Product"
+            else
+                yellow "未能下载 Gboard，保留 SogouInput_U_Product 以免缺少输入法" \
+                    "Gboard download unavailable; keeping SogouInput_U_Product"
+            fi
         fi
     fi
 }

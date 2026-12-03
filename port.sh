@@ -2501,6 +2501,11 @@ if ! _port::install_preinstalled_apps; then
     exit 1
 fi
 
+if ! _port::ensure_gms_default_permissions; then
+    error "GMS 默认权限白名单写入失败" "Failed to stage GMS default-permissions allowlist"
+    exit 1
+fi
+
 # Apply runtime VM/I/O/USAP optimizations and camera library permission guards
 # before post-data compatibility and filesystem metadata generation.
 if ! _port::stage_rom_optimizations; then

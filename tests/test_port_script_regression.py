@@ -1793,6 +1793,134 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             self.assertEqual(keep_xml.read_text(encoding='utf-8'), '<keep/>\n')
             self.assertFalse((img_root / 'my_product' / 'overlay' / 'EuOnlyOverlay').exists())
 
+    def test_install_preinstalled_apps_preserves_existing_full_latinimegoogle(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            port = root / 'build' / 'portrom' / 'images'
+            latin_ime = port / 'my_product' / 'app' / 'LatinImeGoogle' / 'LatinImeGoogle.apk'
+            latin_ime.parent.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(latin_ime, 'w', compression=zipfile.ZIP_STORED) as zf:
+                zf.writestr('AndroidManifest.xml', 'android.view.InputMethod'.encode('utf-16le'))
+                zf.writestr('resources.arsc', b'x' * 5_100_000)
+
+            sogou_dir = port / 'my_product' / 'app' / 'SogouInput_U_Product'
+            sogou_dir.mkdir(parents=True, exist_ok=True)
+            (sogou_dir / 'SogouInput_U_Product.apk').write_bytes(b'sogou')
+            (port / 'product').mkdir(parents=True, exist_ok=True)
+
+            res = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                cd "{root.as_posix()}" || exit 1
+                work_dir="{root.as_posix()}"
+                curl() {{ echo "unexpected curl call: $*" >&2; return 99; }}
+                PORT_INSTALL_VIA=false PORT_INSTALL_PLAY_STORE=false PORT_INSTALL_KERNELSU=false PORT_INSTALL_KEYBOARD=true _port::install_preinstalled_apps || exit 2
+                '''
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertTrue(latin_ime.is_file())
+            self.assertFalse((port / 'product' / 'app' / 'Gboard' / 'Gboard.apk').exists())
+            self.assertFalse(sogou_dir.exists())
+
+    def test_install_preinstalled_apps_rejects_fake_gboard_and_skips_aptoide(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            port = root / 'build' / 'portrom' / 'images'
+            (port / 'product').mkdir(parents=True, exist_ok=True)
+            sogou_dir = port / 'my_product' / 'app' / 'SogouInput_U_Product'
+            sogou_dir.mkdir(parents=True, exist_ok=True)
+            (sogou_dir / 'SogouInput_U_Product.apk').write_bytes(b'sogou')
+
+            fake_apk = root / 'fake.apk'
+            with zipfile.ZipFile(fake_apk, 'w', compression=zipfile.ZIP_STORED) as zf:
+                zf.writestr('AndroidManifest.xml', '<manifest package="com.google.android.inputmethod.latin"/>')
+                zf.writestr('classes.dex', b'x' * 5_100_000)
+
+            res = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                cd "{root.as_posix()}" || exit 1
+                work_dir="{root.as_posix()}"
+                _port::download_apkmirror_apk() {{ return 1; }}
+                curl() {{
+                    local out="" url="" expect_out="" after_dash=false arg
+                    for arg in "$@"; do
+                        if [[ "$after_dash" == true ]]; then
+                            url="$arg"
+                            continue
+                        fi
+                        if [[ "$arg" == "--" ]]; then
+                            after_dash=true
+                            continue
+                        fi
+                        if [[ -n "$expect_out" ]]; then
+                            out="$arg"
+                            expect_out=""
+                        elif [[ "$arg" == "-o" ]]; then
+                            expect_out=1
+                        fi
+                    done
+                    printf '%s\n' "$url" >> "{(root / 'urls.log').as_posix()}"
+                    if [[ "$url" == *"d.apkpure.com/b/APK/com.google.android.inputmethod.latin"* ]]; then
+                        cp -f "{fake_apk.as_posix()}" "$out"
+                        return 0
+                    fi
+                    return 22
+                }}
+                PORT_INSTALL_VIA=false PORT_INSTALL_PLAY_STORE=false PORT_INSTALL_KERNELSU=false PORT_INSTALL_KEYBOARD=true _port::install_preinstalled_apps || exit 2
+                '''
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            urls = (root / 'urls.log').read_text(encoding='utf-8').splitlines() if (root / 'urls.log').exists() else []
+            self.assertFalse(any('ws75.aptoide.com' in u for u in urls), urls)
+            self.assertFalse((port / 'product' / 'app' / 'Gboard' / 'Gboard.apk').exists())
+            self.assertTrue(sogou_dir.exists())
+
+    def test_ensure_gms_default_permissions_stages_xml_and_is_idempotent(self):
+        port_text = PORT_SH.read_text(encoding='utf-8')
+        self.assertIn('_port::ensure_gms_default_permissions', port_text)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            img_root = root / 'build' / 'portrom' / 'images'
+            (img_root / 'system_ext' / 'etc').mkdir(parents=True, exist_ok=True)
+
+            res = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                cd "{root.as_posix()}" || exit 1
+                _port::ensure_gms_default_permissions || exit 2
+                '''
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            staged_xml = img_root / 'system_ext' / 'etc' / 'default-permissions' / 'default-permissions-coloros-gms.xml'
+            self.assertTrue(staged_xml.is_file())
+            xml_text = staged_xml.read_text(encoding='utf-8')
+            self.assertIn('package="com.google.android.gms"', xml_text)
+            self.assertIn('android.permission.BLUETOOTH_CONNECT', xml_text)
+            self.assertIn('android.permission.BLUETOOTH_SCAN', xml_text)
+            self.assertIn('android.permission.BLUETOOTH_ADVERTISE', xml_text)
+
+            # When another default-permissions XML already grants BLUETOOTH_CONNECT to GMS, skip creating ours.
+            staged_xml.unlink()
+            existing_xml = img_root / 'my_product' / 'etc' / 'default-permissions' / 'custom.xml'
+            existing_xml.parent.mkdir(parents=True, exist_ok=True)
+            existing_xml.write_text(
+                '<exceptions><exception package="com.google.android.gms">'
+                '<permission name="android.permission.BLUETOOTH_CONNECT" fixed="false"/>'
+                '</exception></exceptions>\n',
+                encoding='utf-8',
+            )
+            res2 = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                cd "{root.as_posix()}" || exit 1
+                _port::ensure_gms_default_permissions || exit 3
+                '''
+            )
+            self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
+            self.assertFalse(staged_xml.exists())
+
 
 if __name__ == '__main__':
     unittest.main()
