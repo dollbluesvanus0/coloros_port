@@ -1643,10 +1643,55 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
                 encoding='utf-8',
             )
 
+            omx_bin = img64 / 'vendor' / 'bin' / 'hw' / 'android.hardware.media.omx@1.0-service'
+            omx_bin.parent.mkdir(parents=True)
+            omx_bin.write_bytes(b'\x7fELF\x01' + b'\x00' * 16)
+            omx_rc = img64 / 'vendor' / 'etc' / 'init' / 'android.hardware.media.omx@1.0-service.rc'
+            omx_rc.parent.mkdir(parents=True)
+            omx_rc.write_text(
+                'service vendor.media.omx /vendor/bin/hw/android.hardware.media.omx@1.0-service\n    class main\n',
+                encoding='utf-8',
+            )
+            ssg_bin = img64 / 'vendor' / 'bin' / 'ssgqmigd'
+            ssg_bin.write_bytes(b'\x7fELF\x01' + b'\x00' * 16)
+            ssg_rc = img64 / 'vendor' / 'etc' / 'init' / 'ssgqmigd.rc'
+            ssg_rc.write_text('service ssgqmigd /vendor/bin/ssgqmigd\n    class main\n', encoding='utf-8')
+
+            vintf_dir = img64 / 'vendor' / 'etc' / 'vintf'
+            vintf_dir.mkdir(parents=True)
+            manifest_taro = vintf_dir / 'manifest_taro.xml'
+            manifest_taro.write_text(
+                '\n'.join([
+                    '<manifest version="1.0" type="device">',
+                    '    <hal format="hidl">',
+                    '        <name>android.hardware.camera.provider</name>',
+                    '        <transport>hwbinder</transport>',
+                    '        <version>2.7</version>',
+                    '    </hal>',
+                    '    <hal format="hidl">',
+                    '        <name>android.hardware.media.omx</name>',
+                    '        <transport>hwbinder</transport>',
+                    '        <version>1.0</version>',
+                    '    </hal>',
+                    '</manifest>',
+                ]) + '\n',
+                encoding='utf-8',
+            )
+            compat_matrix = vintf_dir / 'compatibility_matrix.xml'
+            compat_orig = (
+                '<compatibility-matrix version="1.0" type="framework">\n'
+                '    <hal format="hidl">\n'
+                '        <name>android.hardware.media.omx</name>\n'
+                '    </hal>\n'
+                '</compatibility-matrix>\n'
+            )
+            compat_matrix.write_text(compat_orig, encoding='utf-8')
+
             res64 = self.run_bash(
                 f'''
                 source "{FUNCTIONS_SH.as_posix()}" || exit 1
                 _port::convert_vendor_to_64bit_only "{img64.as_posix()}" || exit 2
+                _port::convert_vendor_to_64bit_only "{img64.as_posix()}" || exit 3
                 '''
             )
             self.assertEqual(res64.returncode, 0, res64.stdout + res64.stderr)
@@ -1665,13 +1710,29 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             self.assertIn('ro.odm.product.cpu.abilist32=\n', ob_text)
             self.assertIn('ro.zygote=zygote64\n', ob_text)
 
+            omx_rc_text = omx_rc.read_text(encoding='utf-8')
+            self.assertEqual(omx_rc_text.count('disabled'), 1)
+            self.assertEqual(ssg_rc.read_text(encoding='utf-8').count('disabled'), 1)
+
+            import xml.etree.ElementTree as ET
+            manifest_text = manifest_taro.read_text(encoding='utf-8')
+            self.assertNotIn('android.hardware.media.omx', manifest_text)
+            self.assertIn('android.hardware.camera.provider', manifest_text)
+            ET.fromstring(manifest_text)
+            self.assertEqual(compat_matrix.read_text(encoding='utf-8'), compat_orig)
+
             # Case 2: 32+64 donor (both app_process32 and init.zygote64_32.rc present) -> no-op
             img32 = root / 'rom32' / 'images'
             (img32 / 'system' / 'system' / 'bin').mkdir(parents=True)
             (img32 / 'system' / 'system' / 'bin' / 'app_process32').write_bytes(b'elf32')
             (img32 / 'system' / 'system' / 'etc' / 'init' / 'hw').mkdir(parents=True)
             (img32 / 'system' / 'system' / 'etc' / 'init' / 'hw' / 'init.zygote64_32.rc').write_text('# z64_32\n', encoding='utf-8')
-            (img32 / 'vendor').mkdir(parents=True)
+            (img32 / 'vendor' / 'bin' / 'hw').mkdir(parents=True)
+            (img32 / 'vendor' / 'bin' / 'hw' / 'android.hardware.media.omx@1.0-service').write_bytes(b'\x7fELF\x01' + b'\x00' * 16)
+            (img32 / 'vendor' / 'etc' / 'vintf').mkdir(parents=True)
+            manifest32 = img32 / 'vendor' / 'etc' / 'vintf' / 'manifest_taro.xml'
+            manifest32_orig = '<manifest version="1.0" type="device"><hal><name>android.hardware.media.omx</name></hal></manifest>\n'
+            manifest32.write_text(manifest32_orig, encoding='utf-8')
             vb32 = img32 / 'vendor' / 'build.prop'
             vb32_orig = 'ro.zygote=zygote64_32\nro.vendor.product.cpu.abilist32=armeabi-v7a\n'
             vb32.write_text(vb32_orig, encoding='utf-8')
@@ -1684,6 +1745,7 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             )
             self.assertEqual(res32.returncode, 0, res32.stdout + res32.stderr)
             self.assertEqual(vb32.read_text(encoding='utf-8'), vb32_orig)
+            self.assertEqual(manifest32.read_text(encoding='utf-8'), manifest32_orig)
 
     def test_relocate_cust_overlays_prevents_zygote_fd_allowlist_crash(self):
         port_text = PORT_SH.read_text(encoding='utf-8')

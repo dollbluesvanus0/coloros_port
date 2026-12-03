@@ -2085,9 +2085,15 @@ _port::stage_custom_recovery() {
     return 0
 }
 
+_port::is_elf32_binary() {
+    local bin_path="${1:-}"
+    [[ -f "${bin_path}" ]] || return 1
+    [[ "$(od -An -tx1 -N 5 "${bin_path}" 2>/dev/null | tr -d ' \n')" == "7f454c4601" ]]
+}
+
 _port::convert_vendor_to_64bit_only() {
     local images_root="${1:-${work_dir}/build/portrom/images}"
-    local prop_file
+    local prop_file dir omx_bin omx_rc vintf_dir ssgqmigd_bin rc_file
 
     if [[ -f "${images_root}/system/system/bin/app_process32" && -f "${images_root}/system/system/etc/init/hw/init.zygote64_32.rc" ]]; then
         return 0
@@ -2111,6 +2117,49 @@ _port::convert_vendor_to_64bit_only() {
            ! grep -q '^ro\.zygote=zygote64$' "${images_root}/vendor/default.prop" 2>/dev/null; then
             printf 'ro.zygote=zygote64\n' >> "${images_root}/vendor/build.prop" || return 1
         fi
+    fi
+
+    omx_bin="${images_root}/vendor/bin/hw/android.hardware.media.omx@1.0-service"
+    if _port::is_elf32_binary "${omx_bin}"; then
+        blue "检测到 32 位 media.omx 服务，64 位 ROM 中禁用 OMX 并切换至 Codec2" \
+             "Detected 32-bit media.omx service on 64-bit-only ROM; disabling OMX in init and VINTF for Codec2"
+        omx_rc="${images_root}/vendor/etc/init/android.hardware.media.omx@1.0-service.rc"
+        if [[ -f "${omx_rc}" ]] && ! grep -qE '^[[:space:]]*disabled([[:space:]]|$)' "${omx_rc}"; then
+            printf '    disabled\n' >> "${omx_rc}" || return 1
+        fi
+
+        vintf_dir="${images_root}/vendor/etc/vintf"
+        if [[ -d "${vintf_dir}" ]]; then
+            python3 - "${vintf_dir}" <<'PY' || return 1
+import pathlib
+import re
+import sys
+
+vintf_dir = pathlib.Path(sys.argv[1])
+pattern = re.compile(
+    r'\s*<hal\b[^>]*>\s*<name>\s*android\.hardware\.media\.omx\s*</name>.*?</hal>\s*',
+    re.DOTALL,
+)
+for xml_path in vintf_dir.rglob('*.xml'):
+    if xml_path.is_symlink() or not xml_path.is_file():
+        continue
+    text = xml_path.read_text(encoding='utf-8', errors='ignore')
+    if '<manifest' not in text or 'android.hardware.media.omx' not in text:
+        continue
+    updated, count = pattern.subn('\n', text)
+    if count:
+        xml_path.write_text(updated, encoding='utf-8')
+PY
+        fi
+    fi
+
+    ssgqmigd_bin="${images_root}/vendor/bin/ssgqmigd"
+    if _port::is_elf32_binary "${ssgqmigd_bin}" && [[ -d "${images_root}/vendor/etc/init" ]]; then
+        while IFS= read -r -d '' rc_file; do
+            if grep -q 'ssgqmigd' "${rc_file}" && ! grep -qE '^[[:space:]]*disabled([[:space:]]|$)' "${rc_file}"; then
+                printf '    disabled\n' >> "${rc_file}" || return 1
+            fi
+        done < <(find "${images_root}/vendor/etc/init" -type f -name "*.rc" -print0)
     fi
 
     return 0
