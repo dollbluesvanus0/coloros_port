@@ -12,7 +12,6 @@ my_stock/priv-app/OplusCamera
 my_product/app/AudioEffectCenter
 my_product/app/BaiduInput
 my_product/product_overlay
-my_product/overlay/SystemUiFingerprintRes*
 my_product/decouping_wallpaper/commin/intuition_wallpaper
 my_product/decouping_wallpaper/common/intuition_wallpaper
 my_product/my_product/decouping_wallpaper/commin/intuition_wallpaper
@@ -36,7 +35,6 @@ my_stock/app/Portrait
 my_stock/app/SceneMode
 my_stock/app/SecurePay
 my_stock/app/ShareScreen
-my_stock/app/StdSP
 my_stock/app/TasWallet
 my_stock/app/YMSpeechService
 my_stock/del-app/BackupAndRestore
@@ -52,7 +50,6 @@ my_stock/del-app/OplusDocumentsReader
 my_stock/del-app/OplusEmail
 my_stock/del-app/OplusGames
 my_stock/del-app/OplusQuickGame
-my_stock/del-app/OppoCompass2
 my_stock/del-app/OPPOStore
 my_stock/del-app/Shortcuts
 my_stock/del-app/SoftsimRedteaRoaming
@@ -76,8 +73,6 @@ my_stock/priv-app/VideoGallery
 system_ext/app/LogTrialCommercial
 system_ext/app/Olc
 system_ext/app/PostmanService
-# ColorOS 16+ verified safe debloat additions (keep DeepThinker, MCS, Metis,
-# and RomUpdate, which system_server/UMS poll continuously if absent).
 my_product/app/AmapMobileService
 my_product/app/Hamlet
 my_product/app/HeartRateDetect
@@ -106,7 +101,6 @@ system_ext/app/OTrace
 system_ext/app/OplusQualityProtect
 system_ext/app/SAUHelper
 system_ext/app/SystemAppUpdateService
-# Global ColorOS 17 (CPH2747) verified safe debloat additions
 my_product/app/Facebook-appmanager
 my_product/priv-app/Facebook-installer
 my_product/priv-app/Facebook-services
@@ -118,13 +112,11 @@ my_product/app/talkback
 my_product/priv-app/FamilyLinkParentalControls
 my_product/priv-app/PlayAutoInstallConfig_OnePlus
 my_product/priv-app/RemoteControl
-my_product/priv-app/Wellbeing
 my_region/app/Instant
 my_stock/app/ChromePartnerProvider
 my_stock/app/EmailPartnerProvider
 my_stock/app/Gleaner
 my_stock/app/Melody
-my_stock/app/OppoCompass2
 my_stock/del-app/EAOnePlusStore
 my_stock/del-app/OPForum
 my_stock/del-app/Pictorial
