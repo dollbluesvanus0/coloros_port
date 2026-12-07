@@ -143,6 +143,27 @@ run_patch_cos17_engineer() {
     fi
 }
 
+run_patch_cos17_battery_log() {
+    local target="$1"
+    local bin=""
+    if [[ -f "${target}" ]] && { [[ "${target}" == *.jar ]] || [[ "${target}" == *.apk ]] || [[ "${target}" == *.dex ]]; }; then
+        if bin="$(_port::resolve_rust_bin dex-patcher)"; then
+            "${bin}" batch --file "${target}" --silence-battery-log
+            return $?
+        elif bin="$(_port::resolve_rust_bin coloros-tools)"; then
+            "${bin}" dex-patcher batch --file "${target}" --silence-battery-log
+            return $?
+        fi
+    fi
+    if bin="$(_port::resolve_rust_bin smali-patcher)"; then
+        "${bin}" cos17-battery-log "${target}"
+    elif bin="$(_port::resolve_rust_bin coloros-tools)"; then
+        "${bin}" smali-patcher cos17-battery-log "${target}"
+    else
+        python3 bin/patch_cos17_battery_log.py "${target}"
+    fi
+}
+
 run_patch_inspiration_aod_gate() {
     local target="$1"
     local bin=""
@@ -5820,7 +5841,7 @@ _port::patch_apk_oplus_services() {
     local tmp_sub="${work_dir}/tmp/apk_oplus_services"
 
     if [[ "${port_android_version}" == 17 ]]; then
-        oplus_service_cache="${cache_dir}/oplus-services-cos17-engineer-v1.jar"
+        oplus_service_cache="${cache_dir}/oplus-services-cos17-engineer-v2.jar"
         if [[ ! -f "${targetOplusService}" ]]; then
             error "缺少 oplus-services.jar" "COS17 engineer patch requires oplus-services.jar"
             return 1
@@ -5837,8 +5858,13 @@ _port::patch_apk_oplus_services() {
     mkdir -p "${tmp_sub}" "${cache_dir}" || return 1
     cp -p -- "${targetOplusService}" "${tmp_sub}/oplus-services.jar.bak" || return 1
     local -a dex_batch_args=(--stub "OplusBgSceneManager::isGmsRestricted=false")
+    local silence_battery_log=false
     if [[ "${port_android_version}" == 17 ]]; then
         dex_batch_args+=(--require-stub "OplusEngineerFwService::onBootPhase(I)V=void")
+    fi
+    if [[ "${base_android_version:-0}" -lt 15 && "${port_android_version:-0}" -ge 16 ]]; then
+        silence_battery_log=true
+        dex_batch_args+=(--silence-battery-log)
     fi
     if run_dex_patcher batch --file "${tmp_sub}/oplus-services.jar.bak" \
         --output "${oplus_service_cache}.new.jar" "${dex_batch_args[@]}" && \
@@ -5857,6 +5883,9 @@ _port::patch_apk_oplus_services() {
     fi
     if [[ "${port_android_version}" == 17 ]]; then
         run_patch_cos17_engineer "${tmp_sub}/OplusService" || return 1
+    fi
+    if [[ "${silence_battery_log}" == true ]]; then
+        run_patch_cos17_battery_log "${tmp_sub}/OplusService" || return 1
     fi
     _port::run_apkeditor bin/apktool/APKEditor.jar b -f -i "${tmp_sub}/OplusService" -o "${oplus_service_cache}.new.jar" || return 1
     unzip -tq "${oplus_service_cache}.new.jar" >/dev/null 2>&1 || return 1

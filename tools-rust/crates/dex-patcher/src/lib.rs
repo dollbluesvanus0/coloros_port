@@ -14,8 +14,9 @@ use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use container::patch_file_or_container;
 use patch::{
-    hook_move_result_after_string, patch_apk_protection_dex, patch_inspiration_aod_gate_dex,
-    patch_services_dex, replace_sget_with_const_string, replace_string, stub_method, ReturnSpec,
+    hook_move_result_after_string, patch_apk_protection_dex, patch_cos17_battery_log_dex,
+    patch_inspiration_aod_gate_dex, patch_services_dex, replace_sget_with_const_string,
+    replace_string, stub_method, ReturnSpec,
 };
 use regex::Regex;
 use std::fs;
@@ -288,6 +289,10 @@ pub enum Commands {
         /// Do not fail if `--inspiration-aod-gate` finds 0 matches
         #[arg(long)]
         optional_aod_gate: bool,
+
+        /// Silence benign ColorOS 16/17 `OplusBatteryService` / `OplusBatteryServiceFeature` `Slog.e` spam
+        #[arg(long)]
+        silence_battery_log: bool,
     },
 }
 
@@ -592,6 +597,7 @@ pub fn run_cli(cli: Cli) -> Result<()> {
             services,
             inspiration_aod_gate,
             optional_aod_gate,
+            silence_battery_log,
         } => {
             let parsed_stubs: Vec<_> = stubs
                 .iter()
@@ -675,6 +681,9 @@ pub fn run_cli(cli: Cli) -> Result<()> {
                     let c = patch_inspiration_aod_gate_dex(dex)?;
                     aod_gate_count += c;
                     local += c;
+                }
+                if silence_battery_log {
+                    local += patch_cos17_battery_log_dex(dex)?;
                 }
                 Ok(local)
             })?;
@@ -2585,5 +2594,59 @@ mod tests {
         let mut dex2_out = Vec::new();
         std::io::Read::read_to_end(&mut speech_za.by_name("classes2.dex").unwrap(), &mut dex2_out).unwrap();
         assert_strict_mapped_dex_valid(&dex2_out);
+    }
+
+    #[test]
+    fn test_silence_cos17_battery_log_in_oplus_services() {
+        let mut b = DexBuilder::new();
+        b.add_class("Lcom/android/server/OplusBatteryService;", "Ljava/lang/Object;");
+        b.add_method_ref(
+            "Landroid/util/Slog;",
+            "e",
+            &["Ljava/lang/String;", "Ljava/lang/String;"],
+            "I",
+        );
+        b.add_method_ref(
+            "Lcom/android/server/OplusBatteryService;",
+            "getDataFromHalByOldInterface",
+            &["J"],
+            "V",
+        );
+        let tmp = DexFile::parse(b.build()).unwrap();
+        let slog_e_idx = (0..tmp.methods.len())
+            .find(|&i| {
+                tmp.get_method_signature(i as u32)
+                    .map(|(c, n, _)| c == "Landroid/util/Slog;" && n == "e")
+                    .unwrap_or(false)
+            })
+            .unwrap() as u16;
+        let marker_idx = tmp
+            .strings
+            .iter()
+            .position(|s| s == "getDataFromHalByOldInterface")
+            .unwrap() as u16;
+        // 001a marker_idx (const-string v0, marker), 2071 slog_e_idx 0000 (invoke-static {v0,v0}), 000e (return-void)
+        b.add_method(MethodSpec {
+            class_desc: "Lcom/android/server/OplusBatteryService;".to_string(),
+            name: "getDataFromHalByOldInterface".to_string(),
+            params: vec!["J".to_string()],
+            return_type: "V".to_string(),
+            access_flags: 0x0002,
+            is_direct: true,
+            registers_size: 3,
+            ins_size: 3,
+            outs_size: 2,
+            insns: vec![0x001a, marker_idx, 0x2071, slog_e_idx, 0x0000, 0x000e],
+            tries_size: 0,
+            tries_and_handlers: Vec::new(),
+        });
+
+        let mut dex = DexFile::parse(attach_map_list(b.build())).unwrap();
+        let first = patch_cos17_battery_log_dex(&mut dex).unwrap();
+        assert_eq!(first, 1);
+        let second = patch_cos17_battery_log_dex(&mut dex).unwrap();
+        assert_eq!(second, 0);
+        let reparsed = DexFile::parse(dex.data).unwrap();
+        assert_strict_mapped_dex_valid(&reparsed.data);
     }
 }

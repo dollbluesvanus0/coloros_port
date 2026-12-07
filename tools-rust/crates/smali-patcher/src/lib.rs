@@ -975,6 +975,100 @@ pub fn patch_cos17_engineer(root: &Path) -> Result<PathBuf> {
     Ok(target.clone())
 }
 
+const BATTERY_LOG_MARKERS: [&str; 3] = [
+    "\"getDataFromHalByOldInterface\"",
+    "\"getBroadcastDataFromHal: wirelessEnable is null\"",
+    "\"ICharger getDeepSleepClustersSleepWake failed, err = \"",
+];
+
+/// Silence harmless ColorOS 16/17 `OplusBatteryService` / `OplusBatteryServiceFeature` `Slog.e` spam
+/// (`bin/patch_cos17_battery_log.py`).
+pub fn patch_cos17_battery_log(root: &Path) -> Result<usize> {
+    let mut candidates = collect_smali_files(root, true, Some("OplusBatteryService.smali"));
+    candidates.extend(collect_smali_files(
+        root,
+        true,
+        Some("OplusBatteryServiceFeature.smali"),
+    ));
+    candidates.retain(|p| {
+        matches!(
+            p.file_name().and_then(|s| s.to_str()),
+            Some("OplusBatteryService.smali" | "OplusBatteryServiceFeature.smali")
+        )
+    });
+
+    let slog_re = Regex::new(
+        r#"^(\s*)invoke-static(?:/range)?\s+\{[^}]+\},\s+Landroid/util/Slog;->e\(Ljava/lang/String;Ljava/lang/String;\)I\s*$"#,
+    )
+    .unwrap();
+    let move_result_re = Regex::new(r"^\s*move-result").unwrap();
+
+    let mut total = 0usize;
+    for file in candidates {
+        let source = read_file_mmap_lf(&file)?;
+        let lines: Vec<&str> = source.split('\n').collect();
+        let mut out: Vec<String> = Vec::with_capacity(lines.len());
+        let mut in_method = false;
+        let mut armed = false;
+        let mut file_changes = 0usize;
+
+        for (i, line) in lines.iter().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.starts_with(".method ") {
+                in_method = true;
+                armed = false;
+            } else if trimmed == ".end method" {
+                in_method = false;
+                armed = false;
+            } else if in_method {
+                if BATTERY_LOG_MARKERS.iter().any(|m| trimmed.contains(m)) {
+                    armed = true;
+                } else if trimmed.starts_with("const-string")
+                    && !trimmed.contains("\"OplusBatteryService\"")
+                    && !trimmed.contains("\"OplusBatteryServiceFeature\"")
+                {
+                    armed = false;
+                } else if armed {
+                    if let Some(caps) = slog_re.captures(line) {
+                        let next_non_blank = lines
+                            .iter()
+                            .skip(i + 1)
+                            .map(|l| l.trim())
+                            .find(|l| !l.is_empty());
+                        let has_move_result = next_non_blank
+                            .map(|l| move_result_re.is_match(l))
+                            .unwrap_or(false);
+                        armed = false;
+                        if !has_move_result {
+                            let indent = caps.get(1).map(|m| m.as_str()).unwrap_or("    ");
+                            out.push(format!("{indent}nop"));
+                            file_changes += 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+            out.push((*line).to_string());
+        }
+
+        if file_changes > 0 {
+            let mut joined = out.join("\n");
+            if source.ends_with('\n') && !joined.ends_with('\n') {
+                joined.push('\n');
+            }
+            write_text_lf(&file, &joined)?;
+            println!(
+                "COS17: Silenced {} OplusBatteryService Slog.e call(s) ({})",
+                file_changes,
+                file.display()
+            );
+            total += file_changes;
+        }
+    }
+
+    Ok(total)
+}
+
 const INSPIRATION_SETTING_KEY: &str = "oplus_keyguard_workshop_aod_support";
 const INSPIRATION_MARKERS: &[&str] = &[
     "Landroid/provider/Settings$Secure;->getInt",
@@ -1179,6 +1273,7 @@ Usage:
   # Specialized Smali patches:
   smali-patcher apk-protection <decompiled_dir>
   smali-patcher cos17-engineer <decoded_jar_dir>
+  smali-patcher cos17-battery-log <decoded_jar_dir>
   smali-patcher inspiration-aod-gate <smali_file_or_dir>"
     );
 }
@@ -1464,6 +1559,13 @@ pub fn run_cli(cli: Cli) -> Result<()> {
                 .get(1)
                 .ok_or_else(|| anyhow!("Usage: smali-patcher cos17-engineer <decoded_jar_dir>"))?;
             patch_cos17_engineer(Path::new(dir))?;
+            return Ok(());
+        }
+        "cos17-battery-log" | "--cos17-battery-log" => {
+            let dir = args
+                .get(1)
+                .ok_or_else(|| anyhow!("Usage: smali-patcher cos17-battery-log <decoded_jar_dir>"))?;
+            patch_cos17_battery_log(Path::new(dir))?;
             return Ok(());
         }
         "inspiration-aod-gate" | "--inspiration-aod-gate" => {
@@ -1776,6 +1878,18 @@ mod tests {
             ],
         })?;
         assert_eq!(read_file_mmap_lf(&eng_file)?, e_text);
+
+        // 2b. COS17 Battery Log Silence
+        let bat_file = eng_dir.join("OplusBatteryService.smali");
+        write_text_lf(
+            &bat_file,
+            ".class public Lcom/android/server/OplusBatteryService;\n.super Ljava/lang/Object;\n.method private getDataFromHalByOldInterface(J)V\n    .locals 3\n    const-string/jumbo v2, \"getDataFromHalByOldInterface\"\n    invoke-static {v1, v2}, Landroid/util/Slog;->e(Ljava/lang/String;Ljava/lang/String;)I\n    return-void\n.end method\n",
+        )?;
+        assert_eq!(patch_cos17_battery_log(&eng_dir)?, 1);
+        let b_text = read_file_mmap_lf(&bat_file)?;
+        assert!(!b_text.contains("Slog;->e"));
+        assert!(b_text.contains("    nop\n"));
+        assert_eq!(patch_cos17_battery_log(&eng_dir)?, 0);
 
         // 3. Inspiration AOD Gate
         let aod_file = tmp.path().join("CommonUtils.smali");

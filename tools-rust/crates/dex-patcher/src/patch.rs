@@ -1134,4 +1134,142 @@ pub fn hook_move_result_after_string(
     Ok(modifications)
 }
 
+/// Silence harmless ColorOS 16/17 `OplusBatteryService` / `OplusBatteryServiceFeature`
+/// `Slog.e` log spam when running on legacy charger HALs (no `Update` JSON interface,
+/// no wireless TX, and no `getDeepSleepClustersSleepWake` AIDL method):
+/// - `"getDataFromHalByOldInterface"`
+/// - `"getBroadcastDataFromHal: wirelessEnable is null"`
+/// - `"ICharger getDeepSleepClustersSleepWake failed, err = "`
+///
+/// Replaces the following `Slog.e(String, String)I` invocation (when its return value is
+/// unused, i.e., not followed by `move-result*`) in-place with `nop; nop; nop` so branch
+/// targets and `try/catch` ranges remain unchanged.
+pub fn patch_cos17_battery_log_dex(dex: &mut DexFile) -> Result<usize> {
+    const MARKERS: [&str; 3] = [
+        "getDataFromHalByOldInterface",
+        "getBroadcastDataFromHal: wirelessEnable is null",
+        "ICharger getDeepSleepClustersSleepWake failed, err = ",
+    ];
+
+    const TAGS: [&str; 2] = ["OplusBatteryService", "OplusBatteryServiceFeature"];
+
+    let marker_indices: std::collections::HashSet<u32> = dex
+        .strings
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| MARKERS.contains(&s.as_str()))
+        .map(|(i, _)| i as u32)
+        .collect();
+
+    if marker_indices.is_empty() {
+        return Ok(0);
+    }
+
+    let tag_indices: std::collections::HashSet<u32> = dex
+        .strings
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| TAGS.contains(&s.as_str()))
+        .map(|(i, _)| i as u32)
+        .collect();
+
+    let mut modifications = 0usize;
+    for class_def_idx in 0..dex.class_defs.len() {
+        let class_def = dex.class_defs[class_def_idx];
+        if class_def.class_data_off == 0 {
+            continue;
+        }
+        let Some(class_desc) = dex
+            .get_type_descriptor(class_def.class_idx)
+            .map(|s| s.to_string())
+        else {
+            continue;
+        };
+        if !class_matches(&class_desc, "OplusBatteryService")
+            && !class_matches(&class_desc, "OplusBatteryServiceFeature")
+        {
+            continue;
+        }
+
+        let class_data = dex.read_class_data(class_def.class_data_off)?;
+        let all_methods: Vec<_> = class_data
+            .direct_methods
+            .iter()
+            .chain(class_data.virtual_methods.iter())
+            .copied()
+            .collect();
+
+        for em in all_methods {
+            if em.code_off == 0 {
+                continue;
+            }
+            let old_code = dex.read_code_item(em.code_off)?;
+            let mut new_code = old_code.clone();
+            let mut changed = false;
+            let mut armed = false;
+
+            let mut pc = 0;
+            while pc < new_code.insns.len() {
+                let len = insn_len(&new_code.insns, pc);
+                let word = new_code.insns[pc];
+                let op = (word & 0xff) as u8;
+
+                if op == 0x1a && pc + 1 < new_code.insns.len() {
+                    let s_idx = new_code.insns[pc + 1] as u32;
+                    if marker_indices.contains(&s_idx) {
+                        armed = true;
+                    } else if !tag_indices.contains(&s_idx) {
+                        armed = false;
+                    }
+                } else if op == 0x1b && pc + 2 < new_code.insns.len() {
+                    let s_idx =
+                        (new_code.insns[pc + 1] as u32) | ((new_code.insns[pc + 2] as u32) << 16);
+                    if marker_indices.contains(&s_idx) {
+                        armed = true;
+                    } else if !tag_indices.contains(&s_idx) {
+                        armed = false;
+                    }
+                } else if armed
+                    && (op == 0x71 || op == 0x77)
+                    && len == 3
+                    && pc + 3 <= new_code.insns.len()
+                {
+                    let callee_idx = new_code.insns[pc + 1] as u32;
+                    if let Some((c_desc, m_name, m_proto)) = dex.get_method_signature(callee_idx) {
+                        if c_desc == "Landroid/util/Slog;"
+                            && m_name == "e"
+                            && m_proto == "(Ljava/lang/String;Ljava/lang/String;)I"
+                        {
+                            let next_is_move_result = new_code
+                                .insns
+                                .get(pc + 3)
+                                .map(|w| matches!((w & 0xff) as u8, 0x0a..=0x0c))
+                                .unwrap_or(false);
+                            if !next_is_move_result {
+                                new_code.insns[pc] = 0x0000;
+                                new_code.insns[pc + 1] = 0x0000;
+                                new_code.insns[pc + 2] = 0x0000;
+                                changed = true;
+                                modifications += 1;
+                            }
+                            armed = false;
+                        }
+                    }
+                }
+
+                pc += len;
+            }
+
+            if changed {
+                dex.write_code_item(class_def_idx, em.method_idx, &old_code, &new_code)?;
+            }
+        }
+    }
+
+    if modifications > 0 {
+        dex.update_hashes();
+    }
+    Ok(modifications)
+}
+
 
