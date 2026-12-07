@@ -1,14 +1,7 @@
 #!/bin/bash
 
-# ColorOS_port project
-
-# For A-only and V/A-B (not tested) Devices
-
-# Based on Android 14 
-
-# Test Base ROM: OnePlus 8T (ColorOS_14.0.0.600)
-
-# Test Port ROM: OnePlus 12 (ColorOS_14.0.0.810), OnePlus ACE3V(ColorOS_14.0.1.621) Realme GT Neo5 240W(RMX3708_14.0.0.800)
+# ColorOS_port project (Realme GT 2 Pro / V-A/B)
+# Target Device: Realme GT 2 Pro (RE547F / RE547FL1 / RED8ACL1 / RMX3300 / RMX3301 / ferrarri)
 
 build_user="Bruce Teng"
 build_host=$(hostname)
@@ -888,20 +881,15 @@ else
 fi
 
 
-if grep -q "ro.build.ab_update=true" build/portrom/images/vendor/build.prop;  then
-    is_ab_device=true
-else
-    is_ab_device=false
-
-fi
+is_ab_device=true
 
 if [[ ! -f build/portrom/images/system/system/bin/app_process32 || ! -f build/portrom/images/system/system/etc/init/hw/init.zygote64_32.rc ]]; then
     _port::convert_vendor_to_64bit_only "${work_dir}/build/portrom/images" || exit 1
     #cp -rfv devices/32-libs/* build/portrom/images/
 fi
 
-if [[ -f devices/${base_product_device}/config ]];then
-   source devices/${base_product_device}/config
+if _device_cfg="$(_port::find_device_file "config" 2>/dev/null)"; then
+   source "${_device_cfg}"
 fi
 #rm -rf build/portrom/images/my_manifest
 #cp -rf build/baserom/images/my_manifest build/portrom/images/
@@ -985,67 +973,7 @@ if [[ "${port_android_version}" == 17 ]]; then
     rm -rf -- build/portrom/images/vendor/app/soterservice
 fi
 
-if { [[ ${base_device_family} == "OPSM8250" ]] || [[ ${base_device_family} == "OPSM8350" ]]; } \
-   && [[ "${PORT_ENABLE_FACE_UNLOCK_FIX:-false}" == "true" ]]; then
-    # The replacement bundle removes vendor HAL/overlay entries and is kept
-    # opt-in until the exact base/port camera pair has been validated.
-    blue "修复ColorOS15/OxygenOS15 人脸识解锁问题" "COS15/OOS15: Fix Face Unlock for SM8250/8350"
-    if ensure_resource_available "devices/common/face_unlock_fix_common.zip"; then
-        rm -rf build/portrom/images/vendor/overlay/*
-        unzip -qo devices/common/face_unlock_fix_common.zip -d "${work_dir}/build/portrom/images/"
-    fi
-    if ensure_resource_available "${work_dir}/devices/${base_product_device}/face_unlock_fix.zip" && [[ -f "${old_face_unlock_app}" ]]; then
-        unzip -qo "${work_dir}/devices/${base_product_device}/face_unlock_fix.zip" -d "${work_dir}/build/portrom/images/"
-        rm -rf build/portrom/images/odm/lib/vendor.oneplus.faceunlock.hal@1.0.so \
-            build/portrom/images/odm/bin/hw/vendor.oneplus.faceunlock.hal@1.0-service \
-            build/portrom/images/odm/lib/vendor.oneplus.faceunlock.hal-V1-ndk_platform.so \
-            build/portrom/images/odm/etc/vintf/manifest/manifest_opfaceunlock.xml \
-            build/portrom/images/odm/etc/init/vendor.oneplus.faceunlock.hal@1.0-service.rc \
-            build/portrom/images/odm/lib64/vendor.oneplus.faceunlock.hal@1.0.so \
-            build/portrom/images/odm/lib64/vendor.oneplus.faceunlock.hal-V1-ndk_platform.so
-    fi
-fi
-
-if [[ ${base_android_version} == 13 ]] && [[ ${port_android_version} == 14 ]];then
-    if ensure_resource_available "devices/common/a13_base_fix.zip"; then
-        unzip -qo devices/common/a13_base_fix.zip -d "${work_dir}/build/portrom/images/"
-        rm -rf build/portrom/images/odm/bin/hw/vendor.oplus.hardware.charger@1.0-service \
-            build/portrom/images/odm/bin/hw/vendor.oplus.hardware.wifi@1.1-service \
-            build/portrom/images/odm/etc/init/vendor.oplus.hardware.charger@1.0-service.rc \
-            build/portrom/images/odm/etc/init/vendor.oplus.hardware.felica@1.0-service.rc \
-            build/portrom/images/odm/etc/init/vendor.oplus.hardware.midas@1.0-service.rc \
-            build/portrom/images/odm/etc/init/vendor.oplus.hardware.wifi@1.1-service-qcom.rc \
-            build/portrom/images/odm/etc/vintf/manifest/manifest_oplus_charger.xml \
-            build/portrom/images/odm/etc/vintf/manifest/manifest_oplus_felica.xml \
-            build/portrom/images/odm/etc/vintf/manifest/manifest_oplus_midas.xml \
-            build/portrom/images/odm/etc/vintf/manifest/oplus_wifi_service_device.xml \
-            build/portrom/images/odm/framework/vendor.oplus.hardware.wifi-V1.1-java.jar \
-            build/portrom/images/odm/lib64/vendor.oplus.hardware.felica@1.0-impl.so \
-            build/portrom/images/odm/lib64/vendor.oplus.hardware.felica@1.0.so \
-            build/portrom/images/odm/lib64/vendor.oplus.hardware.wifi@1.1.so \
-            build/portrom/images/odm/overlay/CarrierConfigOverlay.*.apk
-    fi
-fi
-
 if [[ ${port_android_version} -ge 15 ]]; then
-    if [[ ${base_device_family} == "OPSM8250" ]] && [[ ${base_android_version} != 13 ]];then
-        if ensure_resource_available "devices/common/ril_fix_sm8250.zip"; then
-            unzip -qo devices/common/ril_fix_sm8250.zip -d "${work_dir}/build/portrom/images/"
-        fi
-        rm -rf build/portrom/images/odm/lib/libmindroid-app.so \
-            build/portrom/images/odm/lib64/vendor.oplus.hardware.subsys_radio-V1-ndk_platform.so \
-            build/portrom/images/odm/lib64/vendor.oplus.hardware.subsys-V1-ndk_platform.so
-    elif [[ ${base_device_family} == "OPSM8350" ]];then
-        if ensure_resource_available "devices/common/ril_fix_sm8350.zip"; then
-            unzip -qo devices/common/ril_fix_sm8350.zip -d "${work_dir}/build/portrom/images/"
-        fi
-        rm -rf build/portrom/images/odm/lib/libmindroid-app.so \
-            build/portrom/images/odm/lib/libmindroid-framework.so \
-            build/portrom/images/odm/lib/vendor.oplus.hardware.subsys_radio-V1-ndk_platform.so \
-            build/portrom/images/odm/lib/vendor.oplus.hardware.subsys-V1-ndk_platform.so \
-            build/portrom/images/odm/lib64/vendor.oplus.hardware.subsys_radio-V1-ndk_platform.so \
-            build/portrom/images/odm/lib64/vendor.oplus.hardware.subsys-V1-ndk_platform.so
-    fi
 
     if [[ ${base_android_version} == 14 ]]; then
         charger_v3=$(find build/portrom/images/odm/bin/hw/ -type f -name "vendor.oplus.hardware.charger-V3-service" -print -quit)
@@ -1057,50 +985,6 @@ if [[ ${port_android_version} -ge 15 ]]; then
                 build/portrom/images/odm/etc/init/vendor.oplus.hardware.charger-V3-service.rc \
                 build/portrom/images/odm/lib/vendor.oplus.hardware.charger-V3-ndk_platform.so \
                 build/portrom/images/odm/lib64/vendor.oplus.hardware.charger-V3-ndk_platform.so
-        fi
-    elif [[ ${base_android_version} == 13 ]];then
-        #Ril Fix
-        if ensure_resource_available "devices/common/ril_fix_a13_to_a15.zip"; then
-            unzip -qo devices/common/ril_fix_a13_to_a15.zip -d "${work_dir}/build/portrom/images/"
-        fi
-        #Ril Fix for OxygenOS firmware (IN2013/IN2023)
-        if ! grep -q "persist.vendor.radio.virtualcomm" build/portrom/images/odm/build.prop;then
-            echo "persist.vendor.radio.virtualcomm=1" >> build/portrom/images/odm/build.prop
-        fi
-        rm -rf build/portrom/images/odm/bin/hw/vendor.oplus.hardware.charger@1.0-service \
-            build/portrom/images/odm/bin/hw/vendor.oplus.hardware.wifi@1.1-service \
-            build/portrom/images/odm/etc/init/vendor.oneplus.faceunlock.hal@1.0-service.rc \
-            build/portrom/images/odm/etc/init/vendor.oplus.hardware.charger@1.0-service.rc \
-            build/portrom/images/odm/etc/init/vendor.oplus.hardware.felica@1.0-service.rc \
-            build/portrom/images/odm/etc/init/vendor.oplus.hardware.midas@1.0-service.rc \
-            build/portrom/images/odm/etc/init/vendor.oplus.hardware.wifi@1.1-service-qcom.rc \
-            build/portrom/images/odm/etc/vintf/manifest/manifest_opfaceunlock.xml \
-            build/portrom/images/odm/etc/vintf/manifest/manifest_oplus_charger.xml \
-            build/portrom/images/odm/etc/vintf/manifest/manifest_oplus_cryptoeng_hidl.xml \
-            build/portrom/images/odm/etc/vintf/manifest/manifest_oplus_felica.xml \
-            build/portrom/images/odm/etc/vintf/manifest/manifest_oplus_midas.xml \
-            build/portrom/images/odm/etc/vintf/manifest/oplus_wifi_service_device.xml \
-            build/portrom/images/odm/framework/vendor.oplus.hardware.wifi-V1.1-java.jar \
-            build/portrom/images/odm/lib/vendor.oneplus.faceunlock.hal@1.0.so \
-            build/portrom/images/odm/lib/vendor.oneplus.faceunlock.hal-V1-ndk_platform.so \
-            build/portrom/images/odm/lib64/vendor.oneplus.faceunlock.hal@1.0.so \
-            build/portrom/images/odm/lib64/vendor.oneplus.faceunlock.hal-V1-ndk_platform.so \
-            build/portrom/images/odm/lib64/vendor.oplus.hardware.felica@1.0-impl.so \
-            build/portrom/images/odm/lib64/vendor.oplus.hardware.felica@1.0.so \
-            build/portrom/images/odm/lib64/vendor.oplus.hardware.subsys_radio-V1-ndk_platform.so \
-            build/portrom/images/odm/lib64/vendor.oplus.hardware.subsys-V1-ndk_platform.so \
-            build/portrom/images/odm/lib64/vendor.oplus.hardware.wifi@1.1.so
-        #Nfc Fix
-        if ensure_resource_available "devices/common/nfc_fix_for_a13.zip"; then
-            unzip -qo devices/common/nfc_fix_for_a13.zip -d "${work_dir}/build/portrom/images/"
-        fi
-        rm -rf build/portrom/images/odm/bin/hw/vendor.oplus.hardware.nfc@1.0-service \
-            build/portrom/images/odm/etc/init/vendor.oplus.hardware.nfc@1.0-service.rc \
-            build/portrom/images/odm/etc/vintf/manifest/manifest_oplus_nfc.xml \
-            build/portrom/images/odm/lib/vendor.oplus.hardware.nfc@1.0.so
-        if ensure_resource_available "devices/common/cryptoeng_fix_a13.zip"; then
-        # Fix Privacy related features(App lock、App hide)
-            unzip -qo devices/common/cryptoeng_fix_a13.zip -d "${work_dir}/build/portrom/images/"
         fi
     fi
 fi
@@ -1145,10 +1029,7 @@ _apk_patch_targets=(services framework oplus_services HeyTapSpeechAssist AIUnit 
 if [[ "${_xeutoolbox_applied}" != true && $base_android_version -lt 15 ]]; then
     _apk_patch_targets+=(OppoGallery2)
 fi
-if [[ ${base_device_family} == "OPSM8250" ]] || [[ ${base_device_family} == "OPSM8350" ]]; then
-    _apk_patch_targets+=(Battery)
-fi
-if [[ ${regionmark} != "CN" ]] && [[ ${base_product_model} != IN20* ]]; then
+if [[ ${regionmark} != "CN" ]]; then
     _apk_patch_targets+=(Settings)
 fi
 if [[ ${base_product_first_api_level:-0} -gt 34 ]]; then
@@ -1216,60 +1097,6 @@ elif [[ $super_extended == "false" ]] && [[ $pack_method == "stock" ]] && [[ -f 
         mkdir -p build/portrom/images/product/app/
         cp -rf devices/common/via build/portrom/images/product/app/
     fi
-elif [[ $super_extended == "false" ]] && [[ $base_product_model == "KB2000" ]] && [[ "$is_ab_device" == true ]];then
-    for delapp in $(find build/portrom/images/ -maxdepth 3 -path "*/del-app/*" -type d ); do
-        app_name=$(basename ${delapp})
-        
-        keep=false
-        for kept_app in "${kept_apps[@]}"; do
-            if [[ $app_name == *"$kept_app"* ]]; then
-                keep=true
-                break
-            fi
-        done
-        
-        if [[ $keep == false ]]; then
-            debloat_apps+=("$app_name")
-        fi
-
-    done
-    for debloat_app in "${debloat_apps[@]}"; do
-    # Find the app directory
-    app_dir=$(find build/portrom/images/ -type d -name "*$debloat_app*")
-    
-    # Check if the directory exists before removing
-    if [[ -d "$app_dir" ]]; then
-        yellow "删除目录: $app_dir" "Removing directory: $app_dir"
-        rm -rf "$app_dir"
-    fi
-    done
-elif [[ $super_extended == "false" ]] && [[ $base_product_model == "KB200"* ]] && [[ "$is_ab_device" == true ]];then
-    debloat_apps=("Facebook" "YTMusic" "GoogleHome" "GoogleOne" "Videos_del" "Drive_del" "ConsumerIRApp" "YouTube" "Gmail2" "Maps" "Wellbeing" "OPForum" "INOnePlusStore" "YTMusic_del" "ConsumerIRApp" "Meet")
-    for debloat_app in "${debloat_apps[@]}"; do
-    # Find the app directory
-    app_dir=$(find build/portrom/images/ -type d -name "*$debloat_app*")
-    
-    # Check if the directory exists before removing
-    if [[ -d "$app_dir" ]]; then
-        yellow "删除目录: $app_dir" "Removing directory: $app_dir"
-        rm -rf "$app_dir"
-    fi
-    done
-    
-    #rm -rfv build/portrom/images/my_stock/del-app/*
-elif [[ $super_extended == "false" ]] && [[ $base_product_model == "LE2101" ]];then
-      debloat_apps=("Facebook" "YTMusic" "GoogleHome" "GoogleOne" "Videos_del" "Drive_del" "ConsumerIRApp" "YouTube" "Gmail2" "Maps" "Wellbeing" "OPForum" "INOnePlusStore" "YTMusic_del" "ConsumerIRApp" "Meet")
-    for debloat_app in "${debloat_apps[@]}"; do
-    # Find the app directory
-    app_dir=$(find build/portrom/images/ -type d -name "*$debloat_app*")
-    
-    # Check if the directory exists before removing
-    if [[ -d "$app_dir" ]]; then
-        yellow "删除目录: $app_dir" "Removing directory: $app_dir"
-        rm -rf "$app_dir"
-    fi
-    done
-  #rm -rfv build/portrom/images/my_stock/del-app/*
 fi
 rm -rf build/portrom/images/product/etc/auto-install*
 rm -rf build/portrom/images/system/verity_key
@@ -1382,7 +1209,7 @@ else
 fi
 
 if [[ $(cat build/baserom/images/my_product/build.prop | grep "ro.oplus.audio.effect.type" | cut -d "=" -f 2) == "dolby" ]] ;then
-blue "修复杜比音效+多应用音量调节 SM8250/SM8350" "Fix Dolby + App Specific volume adjustment for SM8250/SM8350"
+blue "修复杜比音效+多应用音量调节" "Fix Dolby + App Specific volume adjustment"
      #cp $source_dolby_lib build/portrom/images/system_ext/lib64/
      cp build/baserom/images/my_product/etc/permissions/oplus.product.features_dolby_stereo.xml build/portrom/images/my_product/etc/permissions/oplus.product.features_dolby_stereo.xml
      if ensure_resource_available "devices/common/dolby_fix.zip"; then
@@ -1529,11 +1356,7 @@ EOF
         printf 'comment-force ro.oplus.camera.quickshare.support\n'
     fi
     if [[ $port_android_version -lt 16 ]]; then
-        if [[ $base_device_family == "OPSM8250" ]] || [[ $base_device_family == "OPSM8350" ]]; then
-            printf 'persist.sys.oplus.anim_level=2\n'
-        else
-            printf 'persist.sys.oplus.anim_level=1\n'
-        fi
+        printf 'persist.sys.oplus.anim_level=1\n'
     fi
     printf 'ro.sf.lcd_density=%s\n' "${base_rom_density}"
 }
@@ -1558,7 +1381,6 @@ if [[ ${_prop_batch_v2_rc} -eq 127 ]]; then
 
     remove_prop_v2 "ro.vendor.mtk"
     remove_prop_v2 "ro.oplus.mtk"
-    # OnePlus 8T: Fix OpSynergy crash
     remove_prop_v2 "persist.sys.oplus.wlan.atpc.qcom_use_iw"
 
     remove_prop_v2 "ro.product.oplus.cpuinfo"
@@ -1583,12 +1405,7 @@ if [[ ${_prop_batch_v2_rc} -eq 127 ]]; then
     fi
 
     if [[ $port_android_version -lt 16 ]];then
-
-        if [[ $base_device_family == "OPSM8250" ]] || [[ $base_device_family == "OPSM8350" ]];then
-            add_prop_v2 "persist.sys.oplus.anim_level" "2"
-        else
-            add_prop_v2 "persist.sys.oplus.anim_level" "1"
-        fi
+        add_prop_v2 "persist.sys.oplus.anim_level" "1"
     fi
     add_prop_v2 "ro.sf.lcd_density" "${base_rom_density}"
 elif [[ ${_prop_batch_v2_rc} -ne 0 ]]; then
@@ -1786,19 +1603,6 @@ permission_feature	oppo.high.brightness.support
 permission_feature	oppo.multibits.dimming.support
 permission_feature	oplus.software.display.refreshrate_default_smart
 EOF
-    if [[ "${base_product_device}" == "OnePlus9Pro" ]]; then
-        printf 'app_feature\tos.charge.settings.wirelesscharging.power^设置显示无线充电瓦数^args="int:50"\n'
-        printf 'app_feature\toplus.power.wirelesschgwhenwired.support\n'
-        printf 'app_feature\tcom.oplus.battery.wireless.charging.notificate\n'
-        printf 'app_feature\tos.charge.settings.wirelesschargingcoil.position\n'
-        printf 'app_feature\tos.charge.settings.wirelesscharge.support\n'
-    elif [[ "${base_product_device}" == "OP4E3F" ]] || [[ "${base_product_device}" == "OP4E5D" ]]; then
-        printf 'app_feature\tos.charge.settings.wirelesscharging.power^设置显示无线充电瓦数^args="int:30"\n'
-        printf 'app_feature\toplus.power.wirelesschgwhenwired.support\n'
-        printf 'app_feature\tcom.oplus.battery.wireless.charging.notificate\n'
-        printf 'app_feature\tos.charge.settings.wirelesschargingcoil.position\n'
-        printf 'app_feature\tos.charge.settings.wirelesscharge.support\n'
-    fi
 }
 
 _xml_add_main_features_script | run_xml_tool add-features --port-dir build/portrom/images/my_product/etc --stdin
@@ -1830,33 +1634,26 @@ if [[ ${_xml_add_rc} -eq 127 ]]; then
     add_feature_v2 permission_feature "oppo.high.brightness.support"
     add_feature_v2 permission_feature "oppo.multibits.dimming.support"
     add_feature_v2 permission_feature "oplus.software.display.refreshrate_default_smart"
-    if [[ "${base_product_device}" == "OnePlus9Pro" ]] ;then
-        add_feature_v2 app_feature "os.charge.settings.wirelesscharging.power^设置显示无线充电瓦数^args=\"int:50\"" "oplus.power.wirelesschgwhenwired.support" "com.oplus.battery.wireless.charging.notificate" "os.charge.settings.wirelesschargingcoil.position" "os.charge.settings.wirelesscharge.support"
-    elif [[ "${base_product_device}" == "OP4E3F" ]] || [[ "${base_product_device}" == "OP4E5D" ]];then
-        add_feature_v2 app_feature "os.charge.settings.wirelesscharging.power^设置显示无线充电瓦数^args=\"int:30\"" "oplus.power.wirelesschgwhenwired.support" "com.oplus.battery.wireless.charging.notificate" "os.charge.settings.wirelesschargingcoil.position" "os.charge.settings.wirelesscharge.support"
-    fi
 elif [[ ${_xml_add_rc} -ne 0 ]]; then
     exit "${_xml_add_rc}"
 fi
 
-if [[ "${base_product_device}" != "OnePlus9Pro" && "${base_product_device}" != "OP4E3F" && "${base_product_device}" != "OP4E5D" ]]; then
-    run_xml_tool remove-features \
-        --port-dir build/portrom/images/my_product/etc \
-        --base-dir build/baserom/images/my_product/etc \
-        --feature "oplus.power.wirelesschgwhenwired.support" \
-        --feature "com.oplus.battery.wireless.charging.notificate" \
-        --feature "os.charge.settings.wirelesscharge.support" \
-        --feature "os.charge.settings.wirelesscharging.power" \
-        --feature "os.charge.settings.wirelesschargingcoil.position" \
-        --feature "oplus.power.onwirelesscharger.support"
-    if [[ $? -eq 127 ]]; then
-        remove_feature "oplus.power.wirelesschgwhenwired.support"
-        remove_feature "com.oplus.battery.wireless.charging.notificate"
-        remove_feature "os.charge.settings.wirelesscharge.support"
-        remove_feature "os.charge.settings.wirelesscharging.power"
-        remove_feature "os.charge.settings.wirelesschargingcoil.position"
-        remove_feature "oplus.power.onwirelesscharger.support"
-    fi
+run_xml_tool remove-features \
+    --port-dir build/portrom/images/my_product/etc \
+    --base-dir build/baserom/images/my_product/etc \
+    --feature "oplus.power.wirelesschgwhenwired.support" \
+    --feature "com.oplus.battery.wireless.charging.notificate" \
+    --feature "os.charge.settings.wirelesscharge.support" \
+    --feature "os.charge.settings.wirelesscharging.power" \
+    --feature "os.charge.settings.wirelesschargingcoil.position" \
+    --feature "oplus.power.onwirelesscharger.support"
+if [[ $? -eq 127 ]]; then
+    remove_feature "oplus.power.wirelesschgwhenwired.support"
+    remove_feature "com.oplus.battery.wireless.charging.notificate"
+    remove_feature "os.charge.settings.wirelesscharge.support"
+    remove_feature "os.charge.settings.wirelesscharging.power"
+    remove_feature "os.charge.settings.wirelesschargingcoil.position"
+    remove_feature "oplus.power.onwirelesscharger.support"
 fi
 
 #通话录音限制
@@ -2019,47 +1816,12 @@ fi
 
 cp -rf  build/baserom/images/my_product/vendor/etc/* build/portrom/images/my_product/vendor/etc/
 
- # Camera
- if [[ $base_android_sdk -lt 33 ]];then
-    cp -rf  build/baserom/images/my_product/etc/camera/* build/portrom/images/my_product/etc/camera
-    old_camera_app=$(find build/baserom/images/my_product -type f -name "OnePlusCamera.apk")
-    if [[ -f $old_camera_app ]];then
-        cp -rf $(dirname "$old_camera_app")* build/portrom/images/my_product/priv-app/
-        if [ ! -d build/portrom/images/my_product/priv-app/etc/permissions/ ];then
-            mkdir -p build/portrom/images/my_product/priv-app/etc/permissions/
-        fi
-        rm -rf build/portrom/images/my_product/product_overlay/framework/*
-        cp -rf build/baserom/images/my_product/product_overlay/* build/portrom/images/my_product/product_overlay/
-    #    find build/portrom/images/ -type f -name "*.prop" -exec  sed -i "s/ro.product.model=.*/ro.product.model=${base_market_name}/g" {} \;
-    #   find build/portrom/images/ -type f -name "*.prop" -exec  grep "ro.product.model" {} \;
-        cp -rf  build/baserom/images/my_product/priv-app/etc/permissions/*   build/portrom/images/my_product/priv-app/etc/permissions/
-        new_camera=$(find build/portrom/images/my_product -type f -name "OplusCamera.apk")
-        if [[ -f $new_camera ]]; then
-            rm -rf $(dirname $new_camera)
-        fi
-        base_scanner_app=$(find build/baserom/images/ -type d -name "OcrScanner")                  
-        target_scanner_app=$(find build/portrom/images/ -type d -name "OcrScanner")
-        if [[ -n $base_scanner_app ]] && [[ -n $target_scanner_app ]];then
-                blue "替换原版扫一扫" "Replacing Stock OrcScanner"
-            rm -rf $target_scanner_app/*
-            cp -rf $base_scanner_app $target_scanner_app
-        fi
-    else
-        _port::restore_stock_oplus_camera || exit 1
-    fi
-else
+# Camera
+if [[ $base_android_sdk -ge 33 ]]; then
     add_prop_v2 "ro.vendor.oplus.camera.isSupportExplorer" "1"
-    _port::restore_stock_oplus_camera || exit 1
 fi
+_port::restore_stock_oplus_camera || exit 1
 ensure_oplus_camera_unit_sdk_permission || exit 1
-
-if [[ ${base_device_family} == "OPSM8250" ]]; then
-  camera_optimize_file=$(find build/portrom/images/ -type f -name "sys_camera_optimize_config.xml")
-  # Fix wechat /alipay scan crash issue
-   if [[ -f $camera_optimize_file ]]; then
-      rm -f $camera_optimize_file
-   fi
-fi
 
 sourceOvoiceManagerService=$(find build/baserom/images/my_product -type d -name "OVoiceManagerService")
 if [[ -d "$sourceOvoiceManagerService" ]];then
@@ -2069,15 +1831,6 @@ if [[ -d "$sourceOvoiceManagerService" ]];then
         cp -rf $sourceOvoiceManagerService/* $targetOvoiceManagerService/
     else
         cp -rf $sourceOvoiceManagerService build/portrom/images/my_product/priv-app/
-    fi
-fi
-
-if [[ ${base_product_device} == "OnePlus8T" ]];then 
-    # Voice_trigger for OnePlus 8T
-    add_feature_v2 oplus_feature "oplus.software.audio.voice_wakeup_support^旧版语音唤醒" "oplus.software.audio.voice_wakeup_3words_support"
-    #add_feature "oplus.software.speechassist.oneshot.support" build/portrom/images/my_product/etc/extension/com.oplus.oplus-feature.xml
-    if ensure_resource_available "${work_dir}/devices/common/voice_trigger_fix.zip"; then
-        unzip -qo ${work_dir}/devices/common/voice_trigger_fix.zip -d ${work_dir}/build/portrom/images/
     fi
 fi
 
@@ -2192,70 +1945,28 @@ elif [[ ${_display_props_rc} -ne 0 ]]; then
     exit "${_display_props_rc}"
 fi
 
-if [[ ${base_product_device} == "OnePlus8Pro" ]] ;then 
-    if [[ ${port_android_version} -gt 15 ]];then
-            {
-    echo "# OnePlus8Pro移除属性"
-    echo "ro.display.brightness.hbm_xs="
-    echo "ro.display.brightness.hbm_xs_min="
-    echo "ro.display.brightness.hbm_xs_max="
-    echo "ro.oplus.display.brightness.xs="
-    echo "ro.oplus.display.brightness.ys="
-    echo "ro.oplus.display.brightness.hbm_ys="
-    echo "ro.oplus.display.brightness.default_brightness="
-    echo "ro.oplus.display.brightness.normal_max_brightness="
-    echo "ro.oplus.display.brightness.max_brightness="
-    echo "ro.oplus.display.brightness.normal_min_brightness="
-    echo "ro.oplus.display.brightness.min_light_in_dnm="
-    echo "ro.oplus.display.brightness.smooth="
-    echo "ro.display.brightness.mode.exp.per_20="
-    echo "ro.vendor.display.AIRefreshRate.brightness="
-    echo "ro.oplus.display.dwb.threshold="
-    echo "ro.oplus.display.dynamic.dither="
-    echo "persist.oplus.display.initskipconfig="
-
-} >> build/portrom/images/my_product/etc/bruce/build.prop
-    fi
-fi
-
-
 if [[ -d build/baserom/images/my_product/etc/vibrator ]];then
     rm -rf build/portrom/images/my_product/etc/vibrator
     cp -rf build/baserom/images/my_product/etc/vibrator build/portrom/images/my_product/etc/
 fi
 
+sourceAONService=$(find build/baserom/images/my_product -type d -name "AONService")
 
-if [[ $base_device_family == "OPSM8350" ]]; then
-    if ensure_resource_available "devices/common/aon_fix_sm8350.zip"; then
-        rm -rf build/portrom/images/my_product/overlay/aon*.apk
-        unzip -qo devices/common/aon_fix_sm8350.zip -d build/portrom/images/
+if [[ -d "$sourceAONService" ]];then
+    targetAONService=$(find build/portrom/images/my_product -type d -name "AONService")
+    if [[ -d "$targetAONService" ]];then
+        rm -rf $targetAONService/* 
+        cp -rf $sourceAONService/* $targetAONService/
+    else
+        cp -rf $sourceAONService build/portrom/images/my_product/app/
     fi
+    
+    add_feature "oplus.software.aon_pay_qrcode_enable" build/portrom/images/my_product/etc/extension/com.oplus.oplus-feature.xml
+    remove_feature "oplus.software.aon_sensorhub_enable" 
 
-elif [[ $base_device_family == "OPSM8250" ]]; then
-    if ensure_resource_available "devices/common/aon_fix_sm8250.zip"; then
-        rm -rf build/portrom/images/my_product/overlay/aon*.apk
-        unzip -qo devices/common/aon_fix_sm8250.zip -d build/portrom/images/
-    fi
-else
-
-    sourceAONService=$(find build/baserom/images/my_product -type d -name "AONService")
-
-    if [[ -d "$sourceAONService" ]];then
-        targetAONService=$(find build/portrom/images/my_product -type d -name "AONService")
-        if [[ -d "$targetAONService" ]];then
-            rm -rf $targetAONService/* 
-            cp -rf $sourceAONService/* $targetAONService/
-        else
-            cp -rf $sourceAONService build/portrom/images/my_product/app/
-        fi
-        
-        add_feature "oplus.software.aon_pay_qrcode_enable" build/portrom/images/my_product/etc/extension/com.oplus.oplus-feature.xml
-        remove_feature "oplus.software.aon_sensorhub_enable" 
-
-    fi
-    if ! compgen -G "build/baserom/images/my_product/overlay/aon*.apk" >/dev/null && [[ $regionmark == "CN" ]];then
-        rm -rf build/portrom/images/my_product/overlay/aon*.apk
-    fi
+fi
+if ! compgen -G "build/baserom/images/my_product/overlay/aon*.apk" >/dev/null && [[ $regionmark == "CN" ]];then
+    rm -rf build/portrom/images/my_product/overlay/aon*.apk
 fi
 #Realme隔空手势 CN限定
 if ensure_resource_available "devices/common/realme_gesture.zip" && [[ "$port_vendor_brand" != "realme" ]] && [[ $port_android_version -lt "16" ]];then
@@ -2264,78 +1975,6 @@ if ensure_resource_available "devices/common/realme_gesture.zip" && [[ "$port_ve
 fi
 
 
-if [[ "${PORT_USE_STOCK_CAMERA:-false}" != "true" ]] && { [[ "${base_product_device}" == "OnePlus9Pro" ]] || [[ "${base_product_device}" == "OnePlus9" ]] || [[ "${base_product_device}" == "OP4E5D" ]] || [[ "${base_product_device}" == "OP4E3F" ]]; }; then
-    if [[ "$portIsColorOS" == "true" ]];then
-        if [[ $port_android_version == "17" ]];then
-            if ensure_resource_available "devices/common/camera6.0-fix_cos.zip"; then
-                blue "ColorOS17 相机修复" "ColorOS17 Camera Fix"
-                rm -rf build/portrom/images/my_product/app/OplusCamera
-                rm -rf build/portrom/images/my_product/product_overlay/framework/com.oplus.camera.*.jar
-                echo "ro.vendor.oplus.camera.isSupportLumo=1" >> build/portrom/images/my_product/etc/bruce/build.prop
-                unzip -qo devices/common/camera6.0-fix_cos.zip -d build/portrom/images/
-                if ensure_resource_available "devices/${base_product_device}/camera6.0-fix_odm.zip"; then
-                    unzip -qo devices/${base_product_device}/camera6.0-fix_odm.zip -d build/portrom/images/
-                else
-                    unzip -qo devices/${base_product_device}/camera5.0-fix_odm.zip -d build/portrom/images/
-                fi
-            fi
-        elif [[ $port_android_version == "16" ]];then
-            if ensure_resource_available "devices/common/camera6.0-fix_cos.zip"; then
-                blue "ColorOS16 相机修复" "ColorOS16 Camera Fix"
-                rm -rf build/portrom/images/my_product/app/OplusCamera
-                rm -rf build/portrom/images/my_product/product_overlay/framework/com.oplus.camera.*.jar
-                echo "ro.vendor.oplus.camera.isSupportLumo=1" >> build/portrom/images/my_product/etc/bruce/build.prop
-                unzip -qo devices/common/camera6.0-fix_cos.zip -d build/portrom/images/
-                if ensure_resource_available "devices/${base_product_device}/camera6.0-fix_odm.zip"; then
-                    unzip -qo devices/${base_product_device}/camera6.0-fix_odm.zip -d build/portrom/images/
-                else
-                    unzip -qo devices/${base_product_device}/camera5.0-fix_odm.zip -d build/portrom/images/
-                fi
-            fi
-        elif [[ $port_android_version -ge "15" ]];then
-            if ensure_resource_available "devices/${base_product_device}/camera5.0-fix_cos.zip"; then
-                blue "ColorOS15 相机修复" "ColorOS15 Camera Fix"
-                rm -rf build/portrom/images/my_product/app/OplusCamera
-                rm -rf build/portrom/images/my_product/product_overlay/framework/com.oplus.camera.*.jar
-                echo "ro.vendor.oplus.camera.isSupportLumo=1" >> build/portrom/images/my_product/etc/bruce/build.prop
-                unzip -qo devices/${base_product_device}/camera5.0-fix_cos.zip -d build/portrom/images/
-                if ensure_resource_available "devices/${base_product_device}/camera5.0-fix_odm.zip"; then
-                    unzip -qo devices/${base_product_device}/camera5.0-fix_odm.zip -d build/portrom/images/
-                fi
-            fi
-        else
-            blue "添加实况照片拍摄支持" "Live Photo support"
-            rm -rf build/portrom/images/my_product/app/OplusCamera
-            rm -rf build/portrom/images/my_product/product_overlay/framework/com.oplus.camera.*.jar
-            if ensure_resource_available "devices/${base_product_device}/live_photo_adds.zip"; then
-                unzip -qo devices/${base_product_device}/live_photo_adds.zip -d build/portrom/images/
-            fi
-        fi
-    elif  [[ "$portIsColorOSGlobal" == "true" ]];then
-        if ensure_resource_available "devices/${base_product_device}/camera5.0-fix_cos_global.zip"; then
-            blue "ColorOS Global 15 相机修复" "ColorOS15 Global Camera Fix"
-            rm -rf build/portrom/images/my_product/app/OplusCamera
-            rm -rf build/portrom/images/my_product/product_overlay/framework/com.oplus.camera.*.jar
-            echo "ro.vendor.oplus.camera.isSupportLumo=1" >> build/portrom/images/my_product/etc/bruce/build.prop
-            unzip -qo devices/${base_product_device}/camera5.0-fix_cos_global.zip -d build/portrom/images/
-            if ensure_resource_available "devices/${base_product_device}/camera5.0-fix_odm.zip"; then
-                unzip -qo devices/${base_product_device}/camera5.0-fix_odm.zip -d build/portrom/images/
-            fi
-        fi
-
-    elif  [[ "$portIsOOS" == "true" ]];then
-        if ensure_resource_available "devices/${base_product_device}/camera5.0-fix_oos.zip"; then
-            blue "OxygenOS15 相机修复" "OxygenOS 15 Camera Fix"
-            rm -rf build/portrom/images/my_product/app/OplusCamera
-            rm -rf build/portrom/images/my_product/product_overlay/framework/com.oplus.camera.*.jar
-            echo "ro.vendor.oplus.camera.isSupportLumo=1" >> build/portrom/images/my_product/etc/bruce/build.prop
-            unzip -qo devices/${base_product_device}/camera5.0-fix_oos.zip -d build/portrom/images/
-            if ensure_resource_available "devices/${base_product_device}/camera5.0-fix_odm.zip"; then
-                unzip -qo devices/${base_product_device}/camera5.0-fix_odm.zip -d build/portrom/images/
-            fi
-        fi
-    fi
-fi
 #高能户外模式
 add_prop_v2 "ro.oplus.ridermode.support_feature_switch" "11"
 
@@ -2367,10 +2006,6 @@ else
   blue "❌ No atfwd@2.0.policy found."
 fi
 
-if  [[ "${base_product_device}" == "OnePlus9Pro" ]] ||[[ "${base_product_device}" == "OnePlus9" ]];then
-    echo -e "\n[FeatureTorch]\n    isSupportTorchStrengthLevel = TRUE\n    maxStrengthLevel = 4\n    defaultStrengthLevel = 4\n " >> build/portrom/images/odm/etc/camera/CameraHWConfiguration.config
-fi
-
 if [[ ${port_android_version} == 16 ]] && [[ ${base_android_version} -lt 15 ]];then
     rm -rf build/portrom/images/system_ext/priv-app/com.qualcomm.location
     #remove_feature "oplus.software.display.dcbacklight_support" force
@@ -2395,12 +2030,6 @@ fi
     #camera fix
     echo "vendor.audio.c2.preferred=true" >> build/portrom/images/vendor/build.prop
     echo "vendor.audio.hdr.record.enable=false" >> build/portrom/images/vendor/build.prop
-    if [[ $base_product_device == "OP4E3F" ]];then
-        # Fix Find X3 Pro brightness
-        sed -i "/ro.oplus.display.brightness.apollo*/d" build/portrom/images/my_product/build.prop
-        sed -i "/persist.brightness.apollo/d" build/portrom/images/my_product/build.prop
-        rm -rf build/portrom/images/my_product/vendor/etc/display_apollo_list.xml
-    fi
 fi
 
 # Android 17 + legacy vendor post-boot compatibility fixes and
@@ -2421,14 +2050,21 @@ if [[ -d "devices/common/overlay" ]]; then
     cp -rf  devices/common/overlay/* build/portrom/images/
 fi
 
-if [[ -d "devices/${base_product_device}/overlay" ]]; then
-    cp -rf  devices/${base_product_device}/overlay/* build/portrom/images/
-else
-    yellow "devices/${base_product_device}/overlay 未找到" "devices/${base_product_device}/overlay not found" 
+_device_overlay_applied=false
+while IFS= read -r _device_dir; do
+    if [[ -d "${_device_dir}/overlay" ]]; then
+        cp -rf "${_device_dir}/overlay"/* build/portrom/images/
+        _device_overlay_applied=true
+    fi
+done < <(_port::device_search_dirs "${work_dir}" "${base_product_device:-}" "${base_device_code:-}")
+if [[ "${_device_overlay_applied}" != true ]]; then
+    yellow "devices/${base_product_device}/overlay 未找到" "devices/${base_product_device}/overlay not found"
 fi
 
-if ensure_resource_available "devices/${base_product_device}/odm_selinux_fix_a16.zip" && [[ $port_android_version == 16 || $port_android_version == 17 ]]; then
-    unzip -qo devices/${base_product_device}/odm_selinux_fix_a16.zip -d ${work_dir}/build/portrom/images/
+if _odm_selinux_zip="$(_port::find_device_file "odm_selinux_fix_a16.zip" 2>/dev/null)" || ensure_resource_available "devices/${base_product_device}/odm_selinux_fix_a16.zip"; then
+    if [[ $port_android_version == 16 || $port_android_version == 17 ]]; then
+        unzip -qo "${_odm_selinux_zip:-devices/${base_product_device}/odm_selinux_fix_a16.zip}" -d "${work_dir}/build/portrom/images/"
+    fi
 fi
 
 anykernel_device_dir="${work_dir}/devices/${base_product_device}"
@@ -2544,17 +2180,6 @@ if ! _port::patch_ims_stack_for_vndk30; then
     exit 1
 fi
 
-# Keep the platform-specific SELinux fixes in the same monolithic repack
-# boundary. They are type-gated and no-op for unrelated devices; when a host
-# secilc is available they also refresh the ODM precompiled policy blobs.
-if ! _port::patch_performance_sepolicy; then
-    error "性能 HAL SELinux 修复失败" "Performance HAL SELinux fix failed"
-    exit 1
-fi
-if ! _port::patch_display_panel_sepolicy; then
-    error "显示面板 SELinux 修复失败" "Display panel SELinux fix failed"
-    exit 1
-fi
 if ! _port::patch_legacy_vendor_sepolicy; then
     error "旧 vendor SELinux 兼容修复失败" "Legacy vendor SELinux compatibility fix failed"
     exit 1
@@ -2628,14 +2253,6 @@ fi
 echo "${pack_type}">fstype.txt
 if [[ $super_extended == true ]];then
     superSize=$(bash bin/getSuperSize.sh "others") || exit 1
-elif [[ $base_product_model == "KB2000" ]] && [[ "$is_ab_device" == false ]] ; then
-    # OnePlus 8T A-only ROM
-    grep -qF 'ro.product.cpuinfo=SM8250' build/portrom/images/my_manifest/build.prop 2>/dev/null || \
-        echo 'ro.product.cpuinfo=SM8250' >> build/portrom/images/my_manifest/build.prop
-    superSize=$(bash bin/getSuperSize.sh OnePlus9R) || exit 1
-elif [[ $base_product_model == "LE2101" ]]; then
-    # "9R IN"
-    superSize=$(bash bin/getSuperSize.sh OnePlus8T) || exit 1
 else
     superSize=$(bash bin/getSuperSize.sh "${base_product_device}") || exit 1
 fi
@@ -2679,32 +2296,27 @@ if [[ ${#_vbmeta_imgs[@]} -gt 0 ]]; then
 fi
 _port::stage_custom_recovery || exit 1
 
-if [[ -f devices/${base_product_device}/abl.img ]]; then
-  cp -rf devices/${base_product_device}/abl.img build/portrom/images/
+if _dev_img="$(_port::find_device_file "abl.img" 2>/dev/null)"; then
+  cp -rf "${_dev_img}" build/portrom/images/
 fi
 
-if [[ -f devices/${base_product_device}/odm.img ]]; then
-  cp -rf devices/${base_product_device}/odm.img build/portrom/images/
+if _dev_img="$(_port::find_device_file "odm.img" 2>/dev/null)"; then
+  cp -rf "${_dev_img}" build/portrom/images/
 fi
 
-if [[ -f devices/${base_product_device}/tz.img ]]; then
-  cp -rf devices/${base_product_device}/tz.img build/baserom/images/
+if _dev_img="$(_port::find_device_file "tz.img" 2>/dev/null)"; then
+  cp -rf "${_dev_img}" build/baserom/images/
 fi
 
-if [[ -f devices/${base_product_device}/keymaster.img ]]; then
-  cp -rf devices/${base_product_device}/keymaster.img build/baserom/images/
+if _dev_img="$(_port::find_device_file "keymaster.img" 2>/dev/null)"; then
+  cp -rf "${_dev_img}" build/baserom/images/
 fi
 
-if [[ $is_ab_device == true ]]; then
-    if [[ ! -f build/portrom/images/my_preload.img ]];then
-        cp -rf devices/common/my_preload_empty.img build/portrom/images/my_preload.img
-    fi
-    if [[ ! -f build/portrom/images/my_company.img ]];then
-        cp -rf devices/common/my_company_empty.img build/portrom/images/my_company.img
-    fi
-elif [[ $is_ab_device == false ]];then
-    rm -rf build/portrom/images/my_company.img
-    rm -rf build/portrom/images/my_preload.img
+if [[ ! -f build/portrom/images/my_preload.img ]];then
+    cp -rf devices/common/my_preload_empty.img build/portrom/images/my_preload.img
+fi
+if [[ ! -f build/portrom/images/my_company.img ]];then
+    cp -rf devices/common/my_company_empty.img build/portrom/images/my_company.img
 fi
 
 pack_timestamp=$(date +"%m%d%H%M")
@@ -2731,21 +2343,24 @@ if [[ $pack_method == "stock" ]];then
         mv -f build/baserom/images/*.img out/target/product/${base_product_device}/IMAGES/
     fi
 
-    if [[ -d devices/${base_product_device} ]];then
-
-        ksu_bootimg_file=$(find devices/$base_product_device/ -type f -name "*boot_ksu.img" -print -quit 2>/dev/null || true)
-        custom_bootimg_file=$(find devices/$base_product_device/ -type f -name "*boot_custom.img" -print -quit 2>/dev/null || true)
-        dtbo_file=$(find devices/$base_product_device/ -type f -name "*dtbo_ksu.img" -print -quit 2>/dev/null || true)
-        dtbo_custom_file=$(find devices/$base_product_device/ -type f -name "*dtbo_custom.img" -print -quit 2>/dev/null || true)
-        if [[ -n "$ksu_bootimg_file" && -f "$ksu_bootimg_file" ]];then
-            mv -f "$ksu_bootimg_file" out/target/product/${base_product_device}/IMAGES/boot.img
-            [[ -n "$dtbo_file" && -f "$dtbo_file" ]] && mv -f "$dtbo_file" out/target/product/${base_product_device}/IMAGES/dtbo.img
-        elif [[ -n "$custom_bootimg_file" && -f "$custom_bootimg_file" ]];then
-            mv -f "$custom_bootimg_file" out/target/product/${base_product_device}/IMAGES/boot.img
-            [[ -n "$dtbo_custom_file" && -f "$dtbo_custom_file" ]] && mv -f "$dtbo_custom_file" out/target/product/${base_product_device}/IMAGES/dtbo.img
-        else
-            spoof_bootimg out/target/product/${base_product_device}/IMAGES/boot.img
-        fi
+    ksu_bootimg_file=""
+    custom_bootimg_file=""
+    dtbo_file=""
+    dtbo_custom_file=""
+    while IFS= read -r _boot_dir; do
+        [[ -z "${ksu_bootimg_file}" ]] && ksu_bootimg_file=$(find "${_boot_dir}" -type f -name "*boot_ksu.img" -print -quit 2>/dev/null || true)
+        [[ -z "${custom_bootimg_file}" ]] && custom_bootimg_file=$(find "${_boot_dir}" -type f -name "*boot_custom.img" -print -quit 2>/dev/null || true)
+        [[ -z "${dtbo_file}" ]] && dtbo_file=$(find "${_boot_dir}" -type f -name "*dtbo_ksu.img" -print -quit 2>/dev/null || true)
+        [[ -z "${dtbo_custom_file}" ]] && dtbo_custom_file=$(find "${_boot_dir}" -type f -name "*dtbo_custom.img" -print -quit 2>/dev/null || true)
+    done < <(_port::device_search_dirs "${work_dir}" "${base_product_device:-}" "${base_device_code:-}")
+    if [[ -n "$ksu_bootimg_file" && -f "$ksu_bootimg_file" ]];then
+        mv -f "$ksu_bootimg_file" out/target/product/${base_product_device}/IMAGES/boot.img
+        [[ -n "$dtbo_file" && -f "$dtbo_file" ]] && mv -f "$dtbo_file" out/target/product/${base_product_device}/IMAGES/dtbo.img
+    elif [[ -n "$custom_bootimg_file" && -f "$custom_bootimg_file" ]];then
+        mv -f "$custom_bootimg_file" out/target/product/${base_product_device}/IMAGES/boot.img
+        [[ -n "$dtbo_custom_file" && -f "$dtbo_custom_file" ]] && mv -f "$dtbo_custom_file" out/target/product/${base_product_device}/IMAGES/dtbo.img
+    else
+        spoof_bootimg out/target/product/${base_product_device}/IMAGES/boot.img
     fi
     rm -rf out/target/product/${base_product_device}/META/ab_partitions.txt
     rm -rf out/target/product/${base_product_device}/META/update_engine_config.txt
@@ -2778,7 +2393,7 @@ if [[ $pack_method == "stock" ]];then
         fi
         _ota_maps_ready=true
     }
-    if [[ "${is_ab_device}" != true || "${ota_engine}" == "delta" || "${ota_engine}" == "stock" ]]; then
+    if [[ "${ota_engine}" == "delta" || "${ota_engine}" == "stock" ]]; then
         _port::ensure_ota_map_files
     fi
     rm -rf out/target/product/${base_product_device}/META/dynamic_partitions_info.txt
@@ -2804,74 +2419,6 @@ if [[ $pack_method == "stock" ]];then
         echo "PAYLOAD_MINOR_VERSION=8"
     } >> out/target/product/${base_product_device}/META/update_engine_config.txt
 
-    if [[ "$is_ab_device" == false ]];then
-        sed -i "/ab_update=true/d" out/target/product/${base_product_device}/META/misc_info.txt
-        {
-            echo "blockimgdiff_versions=3,4"
-            echo "use_dynamic_partitions=true"
-            echo "dynamic_partition_list=$super_list_info"
-            echo "super_partition_groups=qti_dynamic_partitions"
-            echo "super_qti_dynamic_partitions_group_size=$superSize"
-            echo "super_qti_dynamic_partitions_partition_list=$super_list_info"
-            echo "board_uses_vendorimage=true"
-            echo "cache_size=402653184"
-
-        } >> out/target/product/${base_product_device}/META/misc_info.txt
-        mkdir -p out/target/product/${base_product_device}/OTA/bin
-        for part in MY_PRODUCT MY_BIGBALL MY_CARRIER MY_ENGINEERING MY_HEYTAP MY_MANIFEST MY_REGION MY_STOCK;do
-            mkdir -p out/target/product/${base_product_device}/$part
-        done
-
-        if [[ -f devices/${base_product_device}/OTA/bin/updater ]];then
-            cp -rf devices/${base_product_device}/OTA/bin/updater out/target/product/${base_product_device}/OTA/bin
-        elif [[ -f devices/common/non-ab/OTA/updater ]];then
-            cp -rf devices/common/non-ab/OTA/updater out/target/product/${base_product_device}/OTA/bin
-        else
-            error "缺少 A-only OTA updater: devices/${base_product_device}/OTA/bin/updater" "Missing A-only OTA updater: devices/${base_product_device}/OTA/bin/updater"
-            exit 1
-        fi
-        if [[ -d build/baserom/firmware-update ]];then
-            cp -rf build/baserom/firmware-update out/target/product/${base_product_device}/
-        elif find build/baserom/ -type f \( -name "*.elf" -o -name "*.mdn" -o -name "*.bin" \) | grep -q .; then
-            mkdir -p "out/target/product/${base_product_device}/firmware-update"
-            for firmware in $(find build/baserom/ -type f \( -name "*.elf" -o -name "*.mdn" -o -name "*.bin" \));do
-                mv -fv -- "${firmware}" "out/target/product/${base_product_device}/firmware-update/"
-            done
-            bootimg=$(find build/baserom/ "out/target/product/${base_product_device}/IMAGES" -name "boot.img" -print -quit 2>/dev/null || true)
-            [[ -n "$bootimg" && -f "$bootimg" ]] && cp -rf -- "$bootimg" "out/target/product/${base_product_device}/IMAGES/" 2>/dev/null || true
-            for _fw_extra in dtbo.img vbmeta.img vbmeta_system.img vbmeta_vendor.img; do
-                _fw_src=$(find build/baserom/ "out/target/product/${base_product_device}/IMAGES" -name "${_fw_extra}" -print -quit 2>/dev/null || true)
-                [[ -n "${_fw_src}" && -f "${_fw_src}" ]] && cp -rf -- "${_fw_src}" "out/target/product/${base_product_device}/firmware-update/"
-            done
-        fi
-
-        if [[ -d build/baserom/storage-fw ]];then
-            cp -rf build/baserom/storage-fw out/target/product/${base_product_device}/
-            [[ -e build/baserom/ffu_tool ]] && cp -rf build/baserom/ffu_tool out/target/product/${base_product_device}/storage-fw
-        elif [[ -e build/baserom/ffu_tool ]];then
-            cp -rf build/baserom/ffu_tool out/target/product/${base_product_device}/
-        fi
-
-        export OUT=$(pwd)/out/target/product/${base_product_device}/
-        if [[ -f devices/${base_product_device}/releasetools.py ]];then
-            cp -rf devices/${base_product_device}/releasetools.py out/target/product/${base_product_device}/META/
-        elif [[ -f devices/common/releasetools.py ]];then
-            cp -rf devices/common/releasetools.py out/target/product/${base_product_device}/META/
-        else
-            error "缺少 A-only releasetools.py: devices/${base_product_device}/releasetools.py" "Missing A-only releasetools.py: devices/${base_product_device}/releasetools.py"
-            exit 1
-        fi
-
-        mkdir -p out/target/product/${base_product_device}/RECOVERY/RAMDISK/etc/
-        if [[ -f devices/${base_product_device}/recovery.fstab ]];then
-            cp -rf devices/${base_product_device}/recovery.fstab out/target/product/${base_product_device}/RECOVERY/RAMDISK/etc/
-        elif [[ -f devices/common/recovery.fstab ]];then
-            cp -rf devices/common/recovery.fstab out/target/product/${base_product_device}/RECOVERY/RAMDISK/etc/
-        else
-            error "缺少 A-only recovery.fstab: devices/${base_product_device}/recovery.fstab" "Missing A-only recovery.fstab: devices/${base_product_device}/recovery.fstab"
-            exit 1
-        fi
-    fi
     prop_dirs=(system product system_ext vendor my_manifest)
     prop_targets=(SYSTEM PRODUCT SYSTEM_EXT VENDOR MY_MANIFEST)
 
@@ -2899,38 +2446,36 @@ if [[ $pack_method == "stock" ]];then
     _ota_target_files="${work_dir}/out/target/product/${base_product_device}"
     _ota_out_zip="${work_dir}/out/${base_product_device}-ota_full-${port_rom_version}-user-${port_android_version}.0.zip"
     _ota_built=false
-    if [[ "${is_ab_device}" == true ]]; then
-        case "${ota_engine}" in
-            rust)
-                _port::build_ab_ota_rust "${_ota_target_files}" "${_ota_out_zip}" || {
-                    error "Rust payload-gen 不可用或生成 OTA 失败" "Rust payload-gen unavailable or OTA generation failed"
-                    exit 1
-                }
+    case "${ota_engine}" in
+        rust)
+            _port::build_ab_ota_rust "${_ota_target_files}" "${_ota_out_zip}" || {
+                error "Rust payload-gen 不可用或生成 OTA 失败" "Rust payload-gen unavailable or OTA generation failed"
+                exit 1
+            }
+            _ota_built=true
+            ;;
+        delta)
+            _port::ensure_ota_map_files
+            _port::build_ab_ota_delta "${_ota_target_files}" "${_ota_out_zip}" || {
+                error "delta_generator 不可用或生成 OTA 失败" "delta_generator unavailable or OTA generation failed"
+                exit 1
+            }
+            _ota_built=true
+            ;;
+        auto)
+            if type _port::build_ab_ota_rust >/dev/null 2>&1 && _port::build_ab_ota_rust "${_ota_target_files}" "${_ota_out_zip}"; then
                 _ota_built=true
-                ;;
-            delta)
+            else
                 _port::ensure_ota_map_files
-                _port::build_ab_ota_delta "${_ota_target_files}" "${_ota_out_zip}" || {
-                    error "delta_generator 不可用或生成 OTA 失败" "delta_generator unavailable or OTA generation failed"
-                    exit 1
-                }
-                _ota_built=true
-                ;;
-            auto)
-                if type _port::build_ab_ota_rust >/dev/null 2>&1 && _port::build_ab_ota_rust "${_ota_target_files}" "${_ota_out_zip}"; then
+                if _port::build_ab_ota_delta "${_ota_target_files}" "${_ota_out_zip}"; then
                     _ota_built=true
                 else
-                    _port::ensure_ota_map_files
-                    if _port::build_ab_ota_delta "${_ota_target_files}" "${_ota_out_zip}"; then
-                        _ota_built=true
-                    else
-                        yellow "快速 A/B OTA 路径不可用，回退到 ota_from_target_files" "Fast A/B OTA path unavailable; falling back to ota_from_target_files"
-                    fi
+                    yellow "快速 A/B OTA 路径不可用，回退到 ota_from_target_files" "Fast A/B OTA path unavailable; falling back to ota_from_target_files"
                 fi
-                ;;
-            stock) ;;
-        esac
-    fi
+            fi
+            ;;
+        stock) ;;
+    esac
     if [[ "${_ota_built}" != true ]]; then
         _port::ensure_ota_map_files
         pushd otatools || exit 1
@@ -2943,35 +2488,20 @@ if [[ $pack_method == "stock" ]];then
     mv -f out/${base_product_device}-ota_full-${port_rom_version}-user-${port_android_version}.0.zip out/$target_folder/ota_full-${rom_version}-${port_product_model}-${pack_timestamp}-$regionmark-${portrom_version_security_patch}-${ziphash}.zip
 	blue "打包完成： out/$target_folder/ota_full-${rom_version}-${port_product_model}-${pack_timestamp}-$regionmark-${portrom_version_security_patch}-${ziphash}.zip"
 else
-   if [[ $is_ab_device == true ]]; then
-        # 打包 super.img
-        blue "打包V-A/B机型 super.img" "Packing super.img for V-AB device"
-        lpargs="-F --virtual-ab --output build/portrom/images/super.img --metadata-size 65536 --super-name super --metadata-slots 3 --device super:$superSize --group=qti_dynamic_partitions_a:$superSize --group=qti_dynamic_partitions_b:$superSize"
+    # 打包 super.img
+    blue "打包V-A/B机型 super.img" "Packing super.img for V-AB device"
+    lpargs="-F --virtual-ab --output build/portrom/images/super.img --metadata-size 65536 --super-name super --metadata-slots 3 --device super:$superSize --group=qti_dynamic_partitions_a:$superSize --group=qti_dynamic_partitions_b:$superSize"
 
-        for pname in ${super_list};do
-            if [ -f "build/portrom/images/${pname}.img" ];then
-                subsize="$(port_file_size_bytes "build/portrom/images/${pname}.img")" || exit 1
-                green "Super 子分区 [$pname] 大小 [$subsize]" "Super sub-partition [$pname] size: [$subsize]"
-                args="--partition ${pname}_a:none:${subsize}:qti_dynamic_partitions_a --image ${pname}_a=build/portrom/images/${pname}.img --partition ${pname}_b:none:0:qti_dynamic_partitions_b"
-                lpargs="$lpargs $args"
-                unset subsize
-                unset args
-            fi
-        done
-    else
-        blue "打包A-only super.img" "Packing super.img for A-only device"
-        lpargs="-F --output build/portrom/images/super.img --metadata-size 65536 --super-name super --metadata-slots 2 --block-size 4096 --device super:$superSize --group=qti_dynamic_partitions:$superSize"
-        for pname in ${super_list};do
-            if [ -f "build/portrom/images/${pname}.img" ];then
-                subsize="$(port_file_size_bytes "build/portrom/images/${pname}.img")" || exit 1
-                green "Super 子分区 [$pname] 大小 [$subsize]" "Super sub-partition [$pname] size: [$subsize]"
-                args="--partition ${pname}:none:${subsize}:qti_dynamic_partitions --image ${pname}=build/portrom/images/${pname}.img"
-                lpargs="$lpargs $args"
-                unset subsize
-                unset args
-            fi
-        done
-    fi
+    for pname in ${super_list};do
+        if [ -f "build/portrom/images/${pname}.img" ];then
+            subsize="$(port_file_size_bytes "build/portrom/images/${pname}.img")" || exit 1
+            green "Super 子分区 [$pname] 大小 [$subsize]" "Super sub-partition [$pname] size: [$subsize]"
+            args="--partition ${pname}_a:none:${subsize}:qti_dynamic_partitions_a --image ${pname}_a=build/portrom/images/${pname}.img --partition ${pname}_b:none:0:qti_dynamic_partitions_b"
+            lpargs="$lpargs $args"
+            unset subsize
+            unset args
+        fi
+    done
     lpmake $lpargs
     if [ -f "build/portrom/images/super.img" ];then
         green "成功打包 super.img" "Pakcing super.img done."
@@ -3004,107 +2534,54 @@ else
     cp -rf bin/flash/mac_linux_flash_script.sh out/${os_type}_${rom_version}/
     cp -rf bin/flash/zstd out/${os_type}_${rom_version}/META-INF/
     mv -f build/portrom/*.zst out/${os_type}_${rom_version}/
-    if [[ -f devices/${base_product_device}/update-binary ]];then
-        cp -rf devices/${base_product_device}/update-binary out/${os_type}_${rom_version}/META-INF/com/google/android/
+    _custom_update_binary=""
+    if type _port::find_device_file >/dev/null 2>&1; then
+        _custom_update_binary="$(_port::find_device_file "update-binary" 2>/dev/null || true)"
+    elif [[ -f "devices/${base_product_device}/update-binary" ]]; then
+        _custom_update_binary="devices/${base_product_device}/update-binary"
+    fi
+    if [[ -n "${_custom_update_binary}" && -f "${_custom_update_binary}" ]];then
+        cp -rf "${_custom_update_binary}" out/${os_type}_${rom_version}/META-INF/com/google/android/
     else
         cp -rf bin/flash/update-binary out/${os_type}_${rom_version}/META-INF/com/google/android/
     fi
-    if [[ $is_ab_device = "false" ]];then
-        mv -f build/baserom/firmware-update/*.img out/${os_type}_${rom_version}/firmware-update 2>/dev/null || true
-        for extra_img in recovery.img vendor_boot.img; do
-            if [[ -f "build/baserom/images/${extra_img}" ]]; then
-                cp -f "build/baserom/images/${extra_img}" out/${os_type}_${rom_version}/firmware-update/
-            fi
-        done
-        rm -rf out/${os_type}_${rom_version}/firmware-update/*reserve* out/${os_type}_${rom_version}/firmware-update/*_dlkm.img
-        for fwimg in $(ls out/${os_type}_${rom_version}/firmware-update |cut -d "." -f 1 |grep -vE "super|cust|preloader");do
-            if [[ $fwimg == *"xbl"* ]] || [[ $fwimg == *"dtbo"* ]] || [[ $fwimg == *"reserve"* ]] || [[ $fwimg == "boot" ]] || [[ $fwimg == boot_* ]] || [[ $fwimg == init_boot-* ]] || [[ $fwimg == *_dlkm ]];then
-                # Warning: If wrong xbl img has been flashed, it will cause phone hard brick, so we just skip it with fastboot mode.
-                continue
-
-            elif [[ ${fwimg} == "BTFM" ]];then
-                part="bluetooth"
-            elif [[ ${fwimg} == "cdt_engineering" ]];then
-                part="engineering_cdt"
-            elif [[ ${fwimg} == "dspso" ]];then
-                part="dsp"
-            elif [[ ${fwimg} == "keymaster64" ]];then
-                part="keymaster"
-            elif [[ ${fwimg} == "qupv3fw" ]];then
-                part="qupfw"
-            elif [[ ${fwimg} == "static_nvbk" ]];then
-                part="static_nvbk"
-            else
-                part=${fwimg}
-            fi
-
-            if [[ "${fwimg}" == *vbmeta* ]];then
-                sed -i "/REM firmware/a bin\\\\windows\\\\fastboot.exe %* --disable-verity --disable-verification flash ${part} firmware-update/${fwimg}.img || ( pause & exit /B 1 )" out/${os_type}_${rom_version}/windows_flash_script.bat
-                sed -i "/# firmware/a fb --disable-verity --disable-verification flash ${part} firmware-update/${fwimg}.img || exit 1" out/${os_type}_${rom_version}/mac_linux_flash_script.sh
-            else
-                case "${part}" in
-                    abl|aop|aop_config|cpucp|devcfg|engineering_cdt|featenabler|hyp|imagefv|keymaster|oplus_sec|oplusstanvbk|qupfw|shrm|splash|tz|uefi|uefisecapp)
-                        sed -i "/REM firmware/a bin\\\\windows\\\\fastboot.exe %* flash ${part} firmware-update/${fwimg}.img || echo [WARN] Skipped ${part}" out/${os_type}_${rom_version}/windows_flash_script.bat
-                        sed -i "/# firmware/a fb flash ${part} firmware-update/${fwimg}.img || echo \"[WARN] Skipped ${part}\"" out/${os_type}_${rom_version}/mac_linux_flash_script.sh
-                        ;;
-                    *)
-                        sed -i "/REM firmware/a bin\\\\windows\\\\fastboot.exe %* flash ${part} firmware-update/${fwimg}.img || ( pause & exit /B 1 )" out/${os_type}_${rom_version}/windows_flash_script.bat
-                        sed -i "/# firmware/a fb flash ${part} firmware-update/${fwimg}.img || exit 1" out/${os_type}_${rom_version}/mac_linux_flash_script.sh
-                        ;;
-                esac
-            fi
-        done
-        for _installer_file in \
-            "out/${os_type}_${rom_version}/META-INF/com/google/android/update-binary" \
-            "out/${os_type}_${rom_version}/mac_linux_flash_script.sh" \
-            "out/${os_type}_${rom_version}/windows_flash_script.bat"
-        do
-            # Match only _a/_b slot suffixes so partition names like vendor_boot and init_boot are preserved.
-            sed -i -E '/_b([[:space:]"'\'']|$)/d' "${_installer_file}"
-            sed -i -E 's/_a([[:space:]"'\'']|$)/\1/g' "${_installer_file}"
-        done
-        sed -i '/# SET_ACTION_SLOT_A_BEGIN/,/# SET_ACTION_SLOT_A_END/d' out/${os_type}_${rom_version}/META-INF/com/google/android/update-binary
-        sed -i '/^REM SET_ACTION_SLOT_A_BEGIN/,/^REM SET_ACTION_SLOT_A_END/d' out/${os_type}_${rom_version}/windows_flash_script.bat
-        sed -i '/# SET_ACTION_SLOT_A_BEGIN/,/# SET_ACTION_SLOT_A_END/d' out/${os_type}_${rom_version}/mac_linux_flash_script.sh
-    else
-        if [[ -f build/baserom/images/init_boot-kernelsu.img ]];then
-            mv -f build/baserom/images/init_boot-kernelsu.img build/baserom/images/init_boot.img
-        fi
-        mv -f build/baserom/images/*.img out/${os_type}_${rom_version}/firmware-update
-        rm -rf out/${os_type}_${rom_version}/firmware-update/*reserve* out/${os_type}_${rom_version}/firmware-update/*_dlkm.img
-        if [[ -f build/portrom/images/abl.img && ! -f out/${os_type}_${rom_version}/firmware-update/abl.img ]];then
-            cp -f build/portrom/images/abl.img out/${os_type}_${rom_version}/firmware-update/abl.img
-        fi
-        for fwimg in $(ls out/${os_type}_${rom_version}/firmware-update |cut -d "." -f 1 |grep -vE "super|cust|preloader");do
-            if [[ $fwimg == *"xbl"* ]] || [[ $fwimg == *"dtbo"* ]] || [[ $fwimg == *"reserve"* ]] || [[ $fwimg == "boot" ]] || [[ $fwimg == boot_* ]] || [[ $fwimg == init_boot-* ]] || [[ $fwimg == *_dlkm ]];then
-                # Skip xbl/dtbo/boot (handled explicitly) and dynamic *_dlkm (inside super.img).
-                continue
-            elif [[ $fwimg == "mdm_oem_stanvbk" ]] || [[ $fwimg == "spunvm" ]] ;then
-                sed -i "/REM firmware/a bin\\\\windows\\\\fastboot.exe %* flash ${fwimg} firmware-update/${fwimg}.img || ( pause & exit /B 1 )" out/${os_type}_${rom_version}/windows_flash_script.bat
-                sed -i "/# firmware/a fb flash ${fwimg} firmware-update/${fwimg}.img || exit 1" out/${os_type}_${rom_version}/mac_linux_flash_script.sh
-            elif [ "$(echo ${fwimg} |grep vbmeta)" != "" ];then
-                sed -i "/REM firmware/a bin\\\\windows\\\\fastboot.exe %* --disable-verity --disable-verification flash ${fwimg}_b firmware-update/${fwimg}.img || ( pause & exit /B 1 )" out/${os_type}_${rom_version}/windows_flash_script.bat
-                sed -i "/REM firmware/a bin\\\\windows\\\\fastboot.exe %* --disable-verity --disable-verification flash ${fwimg}_a firmware-update/${fwimg}.img || ( pause & exit /B 1 )" out/${os_type}_${rom_version}/windows_flash_script.bat
-                sed -i "/# firmware/a fb --disable-verity --disable-verification flash ${fwimg}_b firmware-update/${fwimg}.img || exit 1" out/${os_type}_${rom_version}/mac_linux_flash_script.sh
-                sed -i "/# firmware/a fb --disable-verity --disable-verification flash ${fwimg}_a firmware-update/${fwimg}.img || exit 1" out/${os_type}_${rom_version}/mac_linux_flash_script.sh
-            else
-                case "${fwimg}" in
-                    abl|aop|aop_config|cpucp|devcfg|engineering_cdt|featenabler|hyp|imagefv|keymaster|oplus_sec|oplusstanvbk|qupfw|shrm|splash|tz|uefi|uefisecapp)
-                        sed -i "/REM firmware/a bin\\\\windows\\\\fastboot.exe %* flash ${fwimg}_b firmware-update/${fwimg}.img || echo [WARN] Skipped ${fwimg}_b" out/${os_type}_${rom_version}/windows_flash_script.bat
-                        sed -i "/REM firmware/a bin\\\\windows\\\\fastboot.exe %* flash ${fwimg}_a firmware-update/${fwimg}.img || echo [WARN] Skipped ${fwimg}_a" out/${os_type}_${rom_version}/windows_flash_script.bat
-                        sed -i "/# firmware/a fb flash ${fwimg}_b firmware-update/${fwimg}.img || echo \"[WARN] Skipped ${fwimg}_b\"" out/${os_type}_${rom_version}/mac_linux_flash_script.sh
-                        sed -i "/# firmware/a fb flash ${fwimg}_a firmware-update/${fwimg}.img || echo \"[WARN] Skipped ${fwimg}_a\"" out/${os_type}_${rom_version}/mac_linux_flash_script.sh
-                        ;;
-                    *)
-                        sed -i "/REM firmware/a bin\\\\windows\\\\fastboot.exe %* flash ${fwimg}_b firmware-update/${fwimg}.img || ( pause & exit /B 1 )" out/${os_type}_${rom_version}/windows_flash_script.bat
-                        sed -i "/REM firmware/a bin\\\\windows\\\\fastboot.exe %* flash ${fwimg}_a firmware-update/${fwimg}.img || ( pause & exit /B 1 )" out/${os_type}_${rom_version}/windows_flash_script.bat
-                        sed -i "/# firmware/a fb flash ${fwimg}_b firmware-update/${fwimg}.img || exit 1" out/${os_type}_${rom_version}/mac_linux_flash_script.sh
-                        sed -i "/# firmware/a fb flash ${fwimg}_a firmware-update/${fwimg}.img || exit 1" out/${os_type}_${rom_version}/mac_linux_flash_script.sh
-                        ;;
-                esac
-            fi
-        done
+    if [[ -f build/baserom/images/init_boot-kernelsu.img ]];then
+        mv -f build/baserom/images/init_boot-kernelsu.img build/baserom/images/init_boot.img
     fi
+    mv -f build/baserom/images/*.img out/${os_type}_${rom_version}/firmware-update
+    rm -rf out/${os_type}_${rom_version}/firmware-update/*reserve* out/${os_type}_${rom_version}/firmware-update/*_dlkm.img
+    if [[ -f build/portrom/images/abl.img && ! -f out/${os_type}_${rom_version}/firmware-update/abl.img ]];then
+        cp -f build/portrom/images/abl.img out/${os_type}_${rom_version}/firmware-update/abl.img
+    fi
+    for fwimg in $(ls out/${os_type}_${rom_version}/firmware-update |cut -d "." -f 1 |grep -vE "super|cust|preloader");do
+        if [[ $fwimg == *"xbl"* ]] || [[ $fwimg == *"dtbo"* ]] || [[ $fwimg == *"reserve"* ]] || [[ $fwimg == "boot" ]] || [[ $fwimg == boot_* ]] || [[ $fwimg == init_boot-* ]] || [[ $fwimg == *_dlkm ]];then
+            # Skip xbl/dtbo/boot (handled explicitly) and dynamic *_dlkm (inside super.img).
+            continue
+        elif [[ $fwimg == "mdm_oem_stanvbk" ]] || [[ $fwimg == "spunvm" ]] ;then
+            sed -i "/REM firmware/a bin\\\\windows\\\\fastboot.exe %* flash ${fwimg} firmware-update/${fwimg}.img || ( pause & exit /B 1 )" out/${os_type}_${rom_version}/windows_flash_script.bat
+            sed -i "/# firmware/a fb flash ${fwimg} firmware-update/${fwimg}.img || exit 1" out/${os_type}_${rom_version}/mac_linux_flash_script.sh
+        elif [ "$(echo ${fwimg} |grep vbmeta)" != "" ];then
+            sed -i "/REM firmware/a bin\\\\windows\\\\fastboot.exe %* --disable-verity --disable-verification flash ${fwimg}_b firmware-update/${fwimg}.img || ( pause & exit /B 1 )" out/${os_type}_${rom_version}/windows_flash_script.bat
+            sed -i "/REM firmware/a bin\\\\windows\\\\fastboot.exe %* --disable-verity --disable-verification flash ${fwimg}_a firmware-update/${fwimg}.img || ( pause & exit /B 1 )" out/${os_type}_${rom_version}/windows_flash_script.bat
+            sed -i "/# firmware/a fb --disable-verity --disable-verification flash ${fwimg}_b firmware-update/${fwimg}.img || exit 1" out/${os_type}_${rom_version}/mac_linux_flash_script.sh
+            sed -i "/# firmware/a fb --disable-verity --disable-verification flash ${fwimg}_a firmware-update/${fwimg}.img || exit 1" out/${os_type}_${rom_version}/mac_linux_flash_script.sh
+        else
+            case "${fwimg}" in
+                abl|aop|aop_config|cpucp|devcfg|engineering_cdt|featenabler|hyp|imagefv|keymaster|oplus_sec|oplusstanvbk|qupfw|shrm|splash|tz|uefi|uefisecapp)
+                    sed -i "/REM firmware/a bin\\\\windows\\\\fastboot.exe %* flash ${fwimg}_b firmware-update/${fwimg}.img || echo [WARN] Skipped ${fwimg}_b" out/${os_type}_${rom_version}/windows_flash_script.bat
+                    sed -i "/REM firmware/a bin\\\\windows\\\\fastboot.exe %* flash ${fwimg}_a firmware-update/${fwimg}.img || echo [WARN] Skipped ${fwimg}_a" out/${os_type}_${rom_version}/windows_flash_script.bat
+                    sed -i "/# firmware/a fb flash ${fwimg}_b firmware-update/${fwimg}.img || echo \"[WARN] Skipped ${fwimg}_b\"" out/${os_type}_${rom_version}/mac_linux_flash_script.sh
+                    sed -i "/# firmware/a fb flash ${fwimg}_a firmware-update/${fwimg}.img || echo \"[WARN] Skipped ${fwimg}_a\"" out/${os_type}_${rom_version}/mac_linux_flash_script.sh
+                    ;;
+                *)
+                    sed -i "/REM firmware/a bin\\\\windows\\\\fastboot.exe %* flash ${fwimg}_b firmware-update/${fwimg}.img || ( pause & exit /B 1 )" out/${os_type}_${rom_version}/windows_flash_script.bat
+                    sed -i "/REM firmware/a bin\\\\windows\\\\fastboot.exe %* flash ${fwimg}_a firmware-update/${fwimg}.img || ( pause & exit /B 1 )" out/${os_type}_${rom_version}/windows_flash_script.bat
+                    sed -i "/# firmware/a fb flash ${fwimg}_b firmware-update/${fwimg}.img || exit 1" out/${os_type}_${rom_version}/mac_linux_flash_script.sh
+                    sed -i "/# firmware/a fb flash ${fwimg}_a firmware-update/${fwimg}.img || exit 1" out/${os_type}_${rom_version}/mac_linux_flash_script.sh
+                    ;;
+            esac
+        fi
+    done
 
     sed -i "s/device_code/${base_product_device}/g" out/${os_type}_${rom_version}/windows_flash_script.bat
     sed -i "s/REGIONMARK/${regionmark}/g" out/${os_type}_${rom_version}/windows_flash_script.bat
@@ -3135,9 +2612,28 @@ else
         fi
     fi
 
-    ksu_bootimg_file=$(find "devices/$base_product_device/" -type f -name "*boot_ksu.img" -print -quit 2>/dev/null || true)
-    nonksu_bootimg_file=$(find "devices/$base_product_device/" -type f -name "*boot_noksu.img" -print -quit 2>/dev/null || true)
-    custom_bootimg_file=$(find "devices/$base_product_device/" -type f -name "*boot_custom.img" -print -quit 2>/dev/null || true)
+    ksu_bootimg_file=""
+    nonksu_bootimg_file=""
+    custom_bootimg_file=""
+    dtbo_noksu_file=""
+    dtbo_ksu_file=""
+    dtbo_custom_file=""
+    _fb_search_dirs=("devices/${base_product_device}")
+    if type _port::device_search_dirs >/dev/null 2>&1; then
+        _fb_search_dirs=()
+        while IFS= read -r _boot_dir; do
+            _fb_search_dirs+=("${_boot_dir}")
+        done < <(_port::device_search_dirs "${work_dir}" "${base_product_device:-}" "${base_device_code:-}")
+    fi
+    for _boot_dir in "${_fb_search_dirs[@]}"; do
+        [[ -d "${_boot_dir}" ]] || continue
+        [[ -z "${ksu_bootimg_file}" ]] && ksu_bootimg_file=$(find "${_boot_dir}" -type f -name "*boot_ksu.img" -print -quit 2>/dev/null || true)
+        [[ -z "${nonksu_bootimg_file}" ]] && nonksu_bootimg_file=$(find "${_boot_dir}" -type f -name "*boot_noksu.img" -print -quit 2>/dev/null || true)
+        [[ -z "${custom_bootimg_file}" ]] && custom_bootimg_file=$(find "${_boot_dir}" -type f -name "*boot_custom.img" -print -quit 2>/dev/null || true)
+        [[ -z "${dtbo_noksu_file}" && -f "${_boot_dir}/dtbo_noksu.img" ]] && dtbo_noksu_file="${_boot_dir}/dtbo_noksu.img"
+        [[ -z "${dtbo_ksu_file}" && -f "${_boot_dir}/dtbo_ksu.img" ]] && dtbo_ksu_file="${_boot_dir}/dtbo_ksu.img"
+        [[ -z "${dtbo_custom_file}" && -f "${_boot_dir}/dtbo_custom.img" ]] && dtbo_custom_file="${_boot_dir}/dtbo_custom.img"
+    done
 
     if [[ -n "$nonksu_bootimg_file" && -f "$nonksu_bootimg_file" ]];then
         nonksubootimg=$(basename "$nonksu_bootimg_file")
@@ -3146,8 +2642,8 @@ else
         sed -i "s/boot_official.img/$nonksubootimg/g" out/${os_type}_${rom_version}/META-INF/com/google/android/update-binary
         sed -i "s/boot_official.img/$nonksubootimg/g" out/${os_type}_${rom_version}/windows_flash_script.bat
         sed -i "s/boot_official.img/$nonksubootimg/g" out/${os_type}_${rom_version}/mac_linux_flash_script.sh
-        if [[ -f "devices/$base_product_device/dtbo_noksu.img" ]]; then
-            mv -f "devices/$base_product_device/dtbo_noksu.img" "out/${os_type}_${rom_version}/firmware-update/dtbo_noksu.img"
+        if [[ -n "$dtbo_noksu_file" && -f "$dtbo_noksu_file" ]]; then
+            mv -f "$dtbo_noksu_file" "out/${os_type}_${rom_version}/firmware-update/dtbo_noksu.img"
             sed -i "s/dtbo\.img/dtbo_noksu.img/g" out/${os_type}_${rom_version}/META-INF/com/google/android/update-binary
             sed -i "s/dtbo\.img/dtbo_noksu.img/g" out/${os_type}_${rom_version}/windows_flash_script.bat
             sed -i "s/dtbo\.img/dtbo_noksu.img/g" out/${os_type}_${rom_version}/mac_linux_flash_script.sh
@@ -3162,8 +2658,8 @@ else
     if [[ -n "$ksu_bootimg_file" && -f "$ksu_bootimg_file" ]];then
         ksubootimg=$(basename "$ksu_bootimg_file")
         mv -f "$ksu_bootimg_file" "out/${os_type}_${rom_version}/"
-        if [[ -f "devices/$base_product_device/dtbo_ksu.img" ]]; then
-            mv -f "devices/$base_product_device/dtbo_ksu.img" "out/${os_type}_${rom_version}/firmware-update/dtbo_ksu.img"
+        if [[ -n "$dtbo_ksu_file" && -f "$dtbo_ksu_file" ]]; then
+            mv -f "$dtbo_ksu_file" "out/${os_type}_${rom_version}/firmware-update/dtbo_ksu.img"
         fi
         sed -i "s/boot_ksu.img/$ksubootimg/g" out/${os_type}_${rom_version}/META-INF/com/google/android/update-binary
         sed -i "s/boot_ksu.img/$ksubootimg/g" out/${os_type}_${rom_version}/windows_flash_script.bat
@@ -3174,8 +2670,8 @@ else
         sed -i "s/boot_ksu.img/$custombootimg/g" out/${os_type}_${rom_version}/META-INF/com/google/android/update-binary
         sed -i "s/boot_ksu.img/$custombootimg/g" out/${os_type}_${rom_version}/windows_flash_script.bat
         sed -i "s/boot_ksu.img/$custombootimg/g" out/${os_type}_${rom_version}/mac_linux_flash_script.sh
-        if [[ -f "devices/$base_product_device/dtbo_custom.img" ]]; then
-            mv -f "devices/$base_product_device/dtbo_custom.img" "out/${os_type}_${rom_version}/firmware-update/dtbo_custom.img"
+        if [[ -n "$dtbo_custom_file" && -f "$dtbo_custom_file" ]]; then
+            mv -f "$dtbo_custom_file" "out/${os_type}_${rom_version}/firmware-update/dtbo_custom.img"
             sed -i "s/dtbo_ksu.img/dtbo_custom.img/g" out/${os_type}_${rom_version}/META-INF/com/google/android/update-binary
             sed -i "s/dtbo_ksu.img/dtbo_custom.img/g" out/${os_type}_${rom_version}/windows_flash_script.bat
             sed -i "s/dtbo_ksu.img/dtbo_custom.img/g" out/${os_type}_${rom_version}/mac_linux_flash_script.sh

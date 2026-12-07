@@ -1009,10 +1009,6 @@ patch_kernel() {
         for f in fstab.qcom fstab.default fstab.emmc; do
             if [ -f "ramdisk/${f}" ]; then
                 yellow "检测到" "${tmp_dir}/ramdisk/${f} 存在，无需额外处理"
-                if [[ $convert_to_aonly == true ]];then
-                    yellow "修改${f}转为A-only"
-                    sed -i "/,slotselect/d" ramdisk/${f}
-                fi
             fi
         done
     fi
@@ -1849,19 +1845,61 @@ _port::is_android_boot_image() {
     [[ "$(LC_ALL=C dd if="${img_path}" bs=8 count=1 2>/dev/null)" == "ANDROID!" ]]
 }
 
+_port::is_gt2pro_device() {
+    local token
+    token="$(_port::lower "${1:-}")"
+    case "${token}" in
+        re547f|re547fl1|red8acl1|rmx3300|rmx3301|ferrarri) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+_port::device_search_dirs() {
+    local root="${1:-${work_dir:-.}}"
+    local primary="${2:-${base_product_device:-}}"
+    local secondary="${3:-${base_device_code:-}}"
+    local candidate
+    local -a raw=()
+    local seen="|"
+    [[ -n "${primary}" ]] && raw+=("${root}/devices/${primary}")
+    [[ -n "${secondary}" ]] && raw+=("${root}/devices/${secondary}")
+    if _port::is_gt2pro_device "${primary}" || _port::is_gt2pro_device "${secondary}"; then
+        raw+=("${root}/devices/RE547F")
+    fi
+    for candidate in "${raw[@]}"; do
+        [[ -d "${candidate}" ]] || continue
+        if [[ "${seen}" != *"|${candidate}|"* ]]; then
+            seen+="${candidate}|"
+            printf '%s\n' "${candidate}"
+        fi
+    done
+}
+
+_port::find_device_file() {
+    local rel_path="${1:-}"
+    local dir
+    [[ -n "${rel_path}" ]] || return 1
+    while IFS= read -r dir; do
+        if [[ -e "${dir}/${rel_path}" ]]; then
+            printf '%s\n' "${dir}/${rel_path}"
+            return 0
+        fi
+    done < <(_port::device_search_dirs "${work_dir:-.}" "${base_product_device:-}" "${base_device_code:-}")
+    return 1
+}
+
 _port::stage_custom_kernel() {
     local device_dir="${work_dir}/devices/${base_product_device}"
-    local code_dir=""
-    if [[ -n "${base_device_code:-}" && "${base_device_code}" != "${base_product_device}" ]]; then
-        code_dir="${work_dir}/devices/${base_device_code}"
-    fi
     local tmp_root="${work_dir}/tmp"
     local explicit_kernel="${PORT_CUSTOM_KERNEL:-}"
     local explicit_dtbo="${PORT_CUSTOM_DTBO:-}"
     local zip anykernel_variant anykernel_dir kernel_file dtb_file dtbo_img
     local explicit_kernel_applied="false"
-    local search_dirs=("${device_dir}")
-    [[ -n "${code_dir}" && -d "${code_dir}" ]] && search_dirs+=("${code_dir}")
+    local -a search_dirs=()
+    local _dir
+    while IFS= read -r _dir; do
+        search_dirs+=("${_dir}")
+    done < <(_port::device_search_dirs "${work_dir}" "${base_product_device:-}" "${base_device_code:-}")
 
     mkdir -p "${tmp_root}" "${device_dir}" || return 1
     rm -rf -- \
@@ -2041,23 +2079,30 @@ _port::stage_single_custom_partition_image() {
 }
 
 _port::stage_custom_recovery() {
-    local device_dir="${work_dir}/devices/${base_product_device}"
-    local code_dir=""
-    if [[ -n "${base_device_code:-}" && "${base_device_code}" != "${base_product_device}" ]]; then
-        code_dir="${work_dir}/devices/${base_device_code}"
-    fi
     local images_dir="${work_dir}/build/baserom/images"
     local explicit_recovery="${PORT_CUSTOM_RECOVERY:-}"
     local explicit_vendor_boot="${PORT_CUSTOM_VENDOR_BOOT:-}"
+    local rec_img="" rec_zip="" vboot_img="" vboot_zip=""
+    local _dir
 
     mkdir -p "${images_dir}" || return 1
 
-    local rec_img="${device_dir}/recovery.img"
-    local rec_zip="${device_dir}/recovery.zip"
-    if [[ ! -f "${rec_img}" && ! -f "${rec_zip}" && -n "${code_dir}" ]]; then
-        rec_img="${code_dir}/recovery.img"
-        rec_zip="${code_dir}/recovery.zip"
-    fi
+    while IFS= read -r _dir; do
+        if [[ -z "${rec_img}" && -z "${rec_zip}" ]]; then
+            if [[ -f "${_dir}/recovery.img" ]]; then
+                rec_img="${_dir}/recovery.img"
+            elif [[ -f "${_dir}/recovery.zip" ]]; then
+                rec_zip="${_dir}/recovery.zip"
+            fi
+        fi
+        if [[ -z "${vboot_img}" && -z "${vboot_zip}" ]]; then
+            if [[ -f "${_dir}/vendor_boot.img" ]]; then
+                vboot_img="${_dir}/vendor_boot.img"
+            elif [[ -f "${_dir}/vendor_boot.zip" ]]; then
+                vboot_zip="${_dir}/vendor_boot.zip"
+            fi
+        fi
+    done < <(_port::device_search_dirs "${work_dir}" "${base_product_device:-}" "${base_device_code:-}")
 
     _port::stage_single_custom_partition_image \
         "recovery" \
@@ -2066,13 +2111,6 @@ _port::stage_custom_recovery() {
         "${rec_img}" \
         "${rec_zip}" \
         "${images_dir}/recovery.img" || return 1
-
-    local vboot_img="${device_dir}/vendor_boot.img"
-    local vboot_zip="${device_dir}/vendor_boot.zip"
-    if [[ ! -f "${vboot_img}" && ! -f "${vboot_zip}" && -n "${code_dir}" ]]; then
-        vboot_img="${code_dir}/vendor_boot.img"
-        vboot_zip="${code_dir}/vendor_boot.zip"
-    fi
 
     _port::stage_single_custom_partition_image \
         "vendor_boot" \
@@ -3183,152 +3221,6 @@ _port::selinux_compile_split_policy() {
     compiler="$(_port::selinux_find_compiler)" || return 2
     "${compiler}" -m -M true -G -N -c "${policy_version%%.*}" \
         -o "${output}" -f /dev/null "${inputs[@]}"
-}
-
-_port::patch_performance_sepolicy() {
-    case "${port_android_version:-}" in 15|16|17) ;; *) return 0 ;; esac
-    case "${base_device_family:-}" in OPSM8250|OPSM8350) ;; *) return 0 ;; esac
-
-    local image_root="build/portrom/images"
-    local vendor_dir="${image_root}/vendor/etc/selinux"
-    local system_ext_dir="${image_root}/system_ext/etc/selinux"
-    local product_dir="${image_root}/product/etc/selinux"
-    local odm_dir="${image_root}/odm/etc/selinux"
-    local vendor_cil="${vendor_dir}/vendor_sepolicy.cil"
-    local vendor_debug_cil="${vendor_dir}/vendor_sepolicy_debug.cil"
-    local system_ext_cil="${system_ext_dir}/system_ext_sepolicy.cil"
-    local system_ext_debug_cil="${system_ext_dir}/system_ext_sepolicy_debug.cil"
-    local product_cil="${product_dir}/product_sepolicy.cil"
-    local product_debug_cil="${product_dir}/product_sepolicy_debug.cil"
-    local vendor_public="${vendor_dir}/plat_pub_versioned.cil"
-    local vendor_public_debug="${vendor_dir}/plat_pub_versioned_debug.cil"
-    [[ -f "${vendor_cil}" && -f "${vendor_debug_cil}" ]] || return 0
-    grep -qE '^\(type hal_oplus_performance_aidl\)$' "${vendor_cil}" || return 0
-    grep -qE '^\(type hal_oplus_performance_aidl_service\)$' "${vendor_cil}" || return 0
-    grep -qE '^\(type hal_oplus_performance_aidl\)$' "${vendor_debug_cil}" || return 0
-    grep -qE '^\(type hal_oplus_performance_aidl_service\)$' "${vendor_debug_cil}" || return 0
-
-    local -a rules=(
-        '(allow oplus_phonemanager_app hal_oplus_performance_aidl_service (service_manager (find)))'
-        '(allow oplus_phonemanager_app hal_oplus_performance_aidl (binder (call transfer)))'
-        '(allow hal_oplus_performance_aidl oplus_phonemanager_app (binder (transfer)))'
-        '(allow oplus_phonemanager_app hal_oplus_performance_aidl (fd (use)))'
-    )
-    local target rule
-    # Only add the dedicated-domain relationship when the domain exists in
-    # both policy variants.  Android 17 still receives the radio compatibility
-    # rules below even when a donor uses generic priv_app for PhoneManager.
-    local domain_prod=false domain_debug=false candidate
-    for candidate in "${system_ext_cil}" "${product_cil}" "${vendor_public}"; do
-        [[ -f "${candidate}" ]] && grep -qE '^\(type oplus_phonemanager_app\)$' "${candidate}" && domain_prod=true
-    done
-    for candidate in "${system_ext_debug_cil}" "${product_debug_cil}" "${vendor_public_debug}"; do
-        [[ -f "${candidate}" ]] && grep -qE '^\(type oplus_phonemanager_app\)$' "${candidate}" && domain_debug=true
-    done
-    if [[ "${domain_prod}" == true && "${domain_debug}" == true ]]; then
-        for target in "${vendor_cil}" "${vendor_debug_cil}"; do
-            for rule in "${rules[@]}"; do
-                grep -qF -- "${rule}" "${target}" || printf '%s\n' "${rule}" >> "${target}" || return 1
-            done
-        done
-    fi
-
-    if [[ "${port_android_version}" == 17 ]]; then
-        local -a radio_rules=(
-            '(allow rild system_prop (file (read getattr map open)))'
-            '(allow rild oplus_nw_exported_system_prop (file (read getattr map open)))'
-            '(allow rild system_oplus_radio_prop (file (read getattr map open)))'
-            '(allow rild vendor_ims_prop (property_service (set)))'
-            '(allow rild vendor_ims_prop (file (read getattr map open)))'
-            '(allow rild system_data_root_file (dir (write add_name remove_name search getattr open)))'
-            '(allow rild system_data_root_file (file (write create getattr open)))'
-            '(allow rild cache_file (dir (read write add_name remove_name search getattr open)))'
-            '(allow rild cache_file (file (read write create getattr open)))'
-            '(allow rild cache_file (lnk_file (read getattr open)))'
-        )
-        for target in "${vendor_cil}" "${vendor_debug_cil}"; do
-            for rule in "${radio_rules[@]}"; do
-                grep -qF -- "${rule}" "${target}" || printf '%s\n' "${rule}" >> "${target}" || return 1
-            done
-        done
-    fi
-
-    local policy_version compiler prod_tmp debug_tmp
-    policy_version="$(_port::selinux_policy_version)" || return 0
-    compiler="$(_port::selinux_find_compiler 2>/dev/null)" || {
-        yellow "未找到兼容 secilc，保留 donor 预编译策略" "Compatible secilc unavailable; keeping donor precompiled policy"
-        return 0
-    }
-    mkdir -p "${odm_dir}" || return 1
-    prod_tmp=$(mktemp "${odm_dir}/.precompiled_sepolicy.XXXXXX") || return 1
-    debug_tmp=$(mktemp "${odm_dir}/.precompiled_sepolicy_debug.XXXXXX") || { rm -f "${prod_tmp}"; return 1; }
-    if ! "${compiler}" -m -M true -G -N -c "${policy_version%%.*}" \
-        -o "${prod_tmp}" -f /dev/null \
-        "${image_root}/system/system/etc/selinux/plat_sepolicy.cil" \
-        "${image_root}/system/system/etc/selinux/mapping/${policy_version}.cil" \
-        "${vendor_cil}" "${vendor_public}" "${system_ext_cil}" "${product_cil}" \
-        "${image_root}/odm/etc/selinux/odm_sepolicy.cil" 2>/dev/null; then
-        rm -f "${prod_tmp}" "${debug_tmp}"
-        yellow "性能策略预编译失败，保留 donor 策略" "Performance policy precompile failed; keeping donor policy"
-        return 0
-    fi
-    if ! "${compiler}" -m -M true -G -N -c "${policy_version%%.*}" \
-        -o "${debug_tmp}" -f /dev/null \
-        "${image_root}/system/system/etc/selinux/plat_sepolicy.cil" \
-        "${image_root}/system/system/etc/selinux/mapping/${policy_version}.cil" \
-        "${vendor_debug_cil}" "${vendor_public_debug}" "${system_ext_debug_cil}" "${product_debug_cil}" \
-        "${image_root}/odm/etc/selinux/odm_sepolicy.cil" 2>/dev/null; then
-        rm -f "${prod_tmp}" "${debug_tmp}"
-        yellow "性能 debug 策略预编译失败，保留 donor 策略" "Performance debug policy precompile failed; keeping donor policy"
-        return 0
-    fi
-    mv -f "${prod_tmp}" "${odm_dir}/precompiled_sepolicy" || return 1
-    mv -f "${debug_tmp}" "${odm_dir}/precompiled_sepolicy_debug" || return 1
-}
-
-_port::patch_display_panel_sepolicy() {
-    [[ "${base_product_device:-}" == OP4E5D ]] || return 0
-    case "${port_android_version:-}" in 15|16|17) ;; *) return 0 ;; esac
-    local image_root="build/portrom/images"
-    local vendor_dir="${image_root}/vendor/etc/selinux"
-    local vendor_cil="${vendor_dir}/vendor_sepolicy.cil"
-    local vendor_debug_cil="${vendor_dir}/vendor_sepolicy_debug.cil"
-    [[ -f "${vendor_cil}" && -f "${vendor_debug_cil}" ]] || return 0
-    grep -qE '^\(type oplus_hal_displaypanelfeature\)$' "${vendor_cil}" || return 0
-    grep -qE '^\(type vendor_qdisplay_service\)$' "${vendor_cil}" || return 0
-    grep -qE '^\(type hal_graphics_composer_default\)$' "${vendor_cil}" || return 0
-
-    local -a rules=(
-        '(allow oplus_hal_displaypanelfeature vendor_qdisplay_service (service_manager (find)))'
-        '(allow oplus_hal_displaypanelfeature hal_graphics_composer_default (binder (call)))'
-    )
-    local target rule
-    for target in "${vendor_cil}" "${vendor_debug_cil}"; do
-        for rule in "${rules[@]}"; do
-            grep -qF -- "${rule}" "${target}" || printf '%s\n' "${rule}" >> "${target}" || return 1
-        done
-    done
-
-    local policy_version compiler prod_tmp debug_tmp
-    policy_version="$(_port::selinux_policy_version)" || return 0
-    compiler="$(_port::selinux_find_compiler 2>/dev/null)" || return 0
-    local odm_dir="${image_root}/odm/etc/selinux"
-    mkdir -p "${odm_dir}" || return 1
-    prod_tmp=$(mktemp "${odm_dir}/.precompiled_sepolicy.XXXXXX") || return 1
-    debug_tmp=$(mktemp "${odm_dir}/.precompiled_sepolicy_debug.XXXXXX") || { rm -f "${prod_tmp}"; return 1; }
-    if ! _port::selinux_compile_split_policy "${prod_tmp}" "${vendor_cil}" \
-        "${vendor_dir}/plat_pub_versioned.cil" \
-        "${image_root}/system_ext/etc/selinux/system_ext_sepolicy.cil" \
-        "${image_root}/product/etc/selinux/product_sepolicy.cil" "${policy_version}" || \
-       ! _port::selinux_compile_split_policy "${debug_tmp}" "${vendor_debug_cil}" \
-        "${vendor_dir}/plat_pub_versioned_debug.cil" \
-        "${image_root}/system_ext/etc/selinux/system_ext_sepolicy_debug.cil" \
-        "${image_root}/product/etc/selinux/product_sepolicy_debug.cil" "${policy_version}"; then
-        rm -f "${prod_tmp}" "${debug_tmp}"
-        return 0
-    fi
-    mv -f "${prod_tmp}" "${odm_dir}/precompiled_sepolicy" || return 1
-    mv -f "${debug_tmp}" "${odm_dir}/precompiled_sepolicy_debug" || return 1
 }
 
 # Android 16/17 frameworks enable the netlink_xperm policy capability, so every
@@ -6046,7 +5938,7 @@ _port::patch_apk_AIUnit() {
     fi
     [[ -f "${targetAIUnit}" ]] || return 0
 
-    local -a EXTENDED_MODELS=("PJF110" "PEEM00" "PEDM00" "LE2120" "LE2121" "LE2123" "KB2000" "KB2001" "KB2005" "KB2003" "LE2110" "LE2111" "LE2112" "LE2113" "IN2010" "IN2011" "IN2012" "IN2013" "IN2020" "IN2021" "IN2022" "IN2023")
+    local -a EXTENDED_MODELS=("RMX3300" "RMX3301" "RE547F" "RE547FL1" "RED8ACL1" "PJF110" "PEEM00" "PEDM00")
     local MODEL=PLG110
     [[ "${regionmark}" != CN ]] && MODEL=CPH2745
 
@@ -6428,11 +6320,12 @@ _port::resolve_ota_pre_device() {
         printf '%s\n' "${PORT_OTA_PRE_DEVICE}"
         return 0
     fi
-    case "${detected}" in
-        # Unified ferrarri custom recoveries (OrangeFox/TWRP) report RED8ACL1 on CN RMX3300 (RE547F).
-        RE547F) printf 'RED8ACL1\n' ;;
-        *) printf '%s\n' "${detected}" ;;
-    esac
+    if _port::is_gt2pro_device "${detected}"; then
+        # Unified ferrarri custom recoveries (OrangeFox/TWRP) report RED8ACL1 on Realme GT 2 Pro.
+        printf 'RED8ACL1\n'
+        return 0
+    fi
+    printf '%s\n' "${detected}"
 }
 
 _port::write_ota_metadata() {

@@ -72,17 +72,10 @@ class FlashInstallerStaticTests(unittest.TestCase):
         self.assertNotIn("OFFICAL_BOOT_START", self.port_text)
         # Critical partitions must be optional in mac_linux_flash_script.sh as well as .bat
         self.assertIn('Skipped ${fwimg}_a', self.port_text)
-        # Non-A/B must strip only _a/_b slot suffixes (preserving vendor_boot/init_boot)
-        self.assertIn(r"""sed -i -E '/_b([[:space:]"'\'']|$)/d' "${_installer_file}" """.rstrip(), self.port_text)
         self.assertIn('pack_type="ROOT_${pack_type}"', self.port_text)
         self.assertNotIn('if [[ $pack_type == "EROFS" ]] && [[ -n "${ksubootimg:-}"', self.port_text)
-
-    def test_oneplus9r_releasetools_uses_assert_and_block_differences(self):
-        rt_text = (ROOT / "devices" / "OnePlus9R" / "releasetools.py").read_text(encoding="utf-8")
-        self.assertIn("assert(getprop(", rt_text)
-        self.assertIn("def FullOTA_GetBlockDifferences(info):", rt_text)
-        self.assertIn("def IncrementalOTA_GetBlockDifferences(info):", rt_text)
-        self.assertIn('"my_bigball"', rt_text)
+        self.assertNotIn('is_ab_device == false', self.port_text)
+        self.assertNotIn('is_ab_device = "false"', self.port_text)
 
 
 @unittest.skipUnless(BASH_EXE, "Working bash is not available")
@@ -101,7 +94,7 @@ class FlashInstallerBehaviorTests(unittest.TestCase):
         res = subprocess.run([sh_bin, "-n", str(UPDATE_BINARY)], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stderr)
 
-    def test_port_sh_installer_generation_ab_and_non_ab(self):
+    def test_port_sh_installer_generation_vab(self):
         gen_block = self._extract_port_sh_gen_block()
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -137,7 +130,6 @@ class FlashInstallerBehaviorTests(unittest.TestCase):
             port_rom_version="15.0"
             base_rom_version="15.0"
             port_android_version="15"
-            is_ab_device="true"
             {gen_block}
             """
             script_file = root / "run_gen.sh"
@@ -176,73 +168,6 @@ class FlashInstallerBehaviorTests(unittest.TestCase):
             self.assertIn('"device_""code"', ub)
             self.assertIn('dtbo_image="firmware-update/dtbo.img"', ub)
 
-            # Also verify non-A/B generation strips _a/_b from all three installers cleanly
-            non_ab_root = Path(td) / "non_ab"
-            for rel in ("bin/flash", "devices/op8t", "build/baserom/firmware-update", "build/portrom"):
-                (non_ab_root / rel).mkdir(parents=True, exist_ok=True)
-            shutil.copy2(BAT_SCRIPT, non_ab_root / "bin/flash/windows_flash_script.bat")
-            shutil.copy2(SH_SCRIPT, non_ab_root / "bin/flash/mac_linux_flash_script.sh")
-            shutil.copy2(UPDATE_BINARY, non_ab_root / "bin/flash/update-binary")
-            (non_ab_root / "bin/flash/zstd").write_bytes(b"zstd")
-            (non_ab_root / "bin/flash/platform-tools-windows").mkdir(parents=True, exist_ok=True)
-            (non_ab_root / "bin/flash/platform-tools-windows/fastboot.exe").write_bytes(b"fb")
-            for img in ("boot", "dtbo", "modem", "vbmeta", "vendor_boot", "init_boot", "abl"):
-                data = bytearray(256)
-                if img.startswith("vbmeta"):
-                    data[:4] = b"AVB0"
-                (non_ab_root / f"build/baserom/firmware-update/{img}.img").write_bytes(bytes(data))
-            (non_ab_root / "build/portrom/super.zst").write_bytes(b"superzst")
-
-            non_ab_script = f"""
-            set -e
-            cd "{non_ab_root.as_posix()}"
-            blue() {{ :; }}
-            run_rom_ops() {{ return 127; }}
-            python3() {{ :; }}
-            unix2dos() {{ :; }}
-            os_type="ColorOS"
-            rom_version="V15"
-            base_product_device="op8t"
-            base_device_code="19805"
-            regionmark="CN"
-            port_rom_version="15.0"
-            base_rom_version="15.0"
-            port_android_version="15"
-            is_ab_device="false"
-            {gen_block}
-            """
-            non_ab_sh = non_ab_root / "run_non_ab.sh"
-            non_ab_sh.write_text(non_ab_script, encoding="utf-8", newline="\n")
-            res2 = subprocess.run([BASH_EXE, non_ab_sh.as_posix()], capture_output=True, text=True)
-            self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
-            nb_dir = non_ab_root / "out/ColorOS_V15"
-            nb_bat = (nb_dir / "windows_flash_script.bat").read_text(encoding="utf-8")
-            nb_sh = (nb_dir / "mac_linux_flash_script.sh").read_text(encoding="utf-8")
-            nb_ub = (nb_dir / "META-INF/com/google/android/update-binary").read_text(encoding="utf-8")
-            for txt in (nb_bat, nb_sh, nb_ub):
-                self.assertNotIn("boot_a", txt)
-                self.assertNotIn("boot_b", txt)
-                self.assertNotIn("dtbo_a", txt)
-                self.assertNotIn("dtbo_b", txt)
-                self.assertIn("vendor_boot", txt)
-                self.assertIn("init_boot", txt)
-            self.assertNotIn("set_active a", nb_bat)
-            self.assertNotIn("set_active a", nb_sh)
-            self.assertNotIn("set-active-boot-slot", nb_ub)
-            self.assertIn("--disable-verity --disable-verification flash vbmeta firmware-update/vbmeta.img", nb_bat)
-            self.assertIn("--disable-verity --disable-verification flash vbmeta firmware-update/vbmeta.img", nb_sh)
-            self.assertIn("Skipped abl", nb_bat)
-            self.assertIn("Skipped abl", nb_sh)
-            sh_bin = shutil.which("sh") or BASH_EXE
-            self.assertEqual(
-                subprocess.run([sh_bin, "-n", str(nb_dir / "META-INF/com/google/android/update-binary")], capture_output=True, text=True).returncode,
-                0,
-            )
-            self.assertEqual(
-                subprocess.run([BASH_EXE, "-n", str(nb_dir / "mac_linux_flash_script.sh")], capture_output=True, text=True).returncode,
-                0,
-            )
-
     def test_mac_linux_script_transitions_fastbootd_to_bootloader_and_flashes(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -256,7 +181,7 @@ class FlashInstallerBehaviorTests(unittest.TestCase):
             (pkg / "firmware-update/abl.img").write_bytes(b"abl")
             (pkg / "super.zst").write_bytes(b"zst")
 
-            sh_text = SH_SCRIPT.read_text(encoding="utf-8").replace("device_code", "taro")
+            sh_text = SH_SCRIPT.read_text(encoding="utf-8").replace("device_code", "RE547F")
             lines = sh_text.splitlines()
             idx = next(i for i, l in enumerate(lines) if l.strip() == "# firmware")
             lines.insert(idx + 1, 'fb flash abl_a firmware-update/abl.img || echo "[WARN] Skipped abl_a"')
@@ -348,7 +273,7 @@ exit 0
                 (map_dir / mp).write_bytes(b"")
 
             ub_text = UPDATE_BINARY.read_text(encoding="utf-8")
-            ub_text = ub_text.replace("device_code", "RED8ACL1").replace("PROJECT_CODE", "216AC")
+            ub_text = ub_text.replace("device_code", "RE547F").replace("PROJECT_CODE", "216AF")
             ub_text = ub_text.replace("/dev/block/bootdevice/by-name", dev_dir.as_posix())
             ub_text = ub_text.replace("/dev/block/mapper", map_dir.as_posix())
             ub_text = ub_text.replace("/dev/tmp", (root / "dev_tmp").as_posix())

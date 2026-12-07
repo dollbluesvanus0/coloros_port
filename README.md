@@ -8,24 +8,11 @@
 
 ## 项目简介
 
-用于将 ColorOS / OxygenOS 移植到部分一加和 OPPO 设备的自动化工具。仓库覆盖 Android 14–17 代际，但支持情况按分支、机型和底包组合而异；这不代表每个组合都已验证。开始前请确认当前分支、设备代号和 ROM 版本。
+用于将 ColorOS / OxygenOS / RealmeUI 移植到 **Realme GT 2 Pro**（V-A/B）的自动化工具。仓库覆盖 Android 14–17 代际，兼容 CN (`RMX3300` / `RE547F`) 与 Global (`RMX3301` / `RED8ACL1`) 底包。开始前请确认当前分支和 ROM 版本。
 
 ## 目标机型
 
-- 一加 8 系列：OnePlus 8、8 Pro、8T、9R
-- 一加 9 系列：OnePlus 9、9 Pro、9RT
-- OPPO Find X3、Find X3 Pro
-
-机型列表表示项目目标范围，不等同于每个分支的完整测试矩阵。
-
-## 历史测试记录
-
-以下版本来自旧版项目说明，仅作历史参考，不保证适用于当前分支或所有机型：
-
-- 底包：OnePlus 8T（ColorOS 14.0.0.600）、OnePlus 8（ColorOS IN2010 13.1.190）、OnePlus 8 Pro（ColorOS IN2020 13.1.0.190）
-- 移植包：OnePlus 12（ColorOS 14.0.0.800）、OnePlus Ace 3V（ColorOS 14.0.1.621）
-
-旧版说明曾报告人脸解锁、屏下指纹、相机、NFC 和自动亮度可用，也记录过 AOD 亮度、语音唤醒、关机充电及有线耳机问题。实际情况可能随机型、分支和 ROM 版本变化；反馈问题时请附上完整的版本信息。
+- Realme GT 2 Pro（`RMX3300` / `RMX3301` / `RE547F` / `RE547FL1` / `RED8ACL1` / `ferrarri`）
 
 ## 使用方法
 
@@ -34,7 +21,7 @@
 ```shell
 sudo apt update
 sudo apt install git -y
-git clone https://github.com/toraidl/coloros_port.git
+git clone https://github.com/dollbluesvanus0/coloros_port.git
 cd coloros_port
 sudo ./setup.sh
 sudo ./port.sh /path/to/base-rom /path/to/port-rom

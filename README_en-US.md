@@ -8,24 +8,11 @@
 
 ## About
 
-Automation tools for porting ColorOS / OxygenOS to selected OnePlus and OPPO devices. The repository covers Android 14–17 generations across branches. Compatibility depends on the branch, device, and source ROM combination; this does not mean every combination has been tested. Check the branch, device codename, and ROM builds before starting.
+Automation tools for porting ColorOS / OxygenOS / RealmeUI to **Realme GT 2 Pro** (Virtual A/B). The repository covers Android 14–17 generations across CN (`RMX3300` / `RE547F`) and Global (`RMX3301` / `RED8ACL1`) base ROMs. Check the branch and ROM builds before starting.
 
-## Target devices
+## Target device
 
-- OnePlus 8 series: OnePlus 8, 8 Pro, 8T, and 9R
-- OnePlus 9 series: OnePlus 9, 9 Pro, and 9RT
-- OPPO Find X3 and Find X3 Pro
-
-This is the project's target device list, not a complete test matrix for every branch.
-
-## Historical test notes
-
-The versions below are retained from earlier project documentation as historical references. They are not guarantees for the current branch or every device:
-
-- Base ROMs: OnePlus 8T (ColorOS 14.0.0.600), OnePlus 8 (ColorOS IN2010 13.1.190), and OnePlus 8 Pro (ColorOS IN2020 13.1.0.190)
-- Port ROMs: OnePlus 12 (ColorOS 14.0.0.800) and OnePlus Ace 3V (ColorOS 14.0.1.621)
-
-Earlier documentation reported working face unlock, under-display fingerprint, camera, NFC, and automatic brightness. It also listed issues with AOD brightness, voice wake-up, power-off charging, and wired headphones. Behavior can vary with the device, branch, and ROM build. Include exact version details when reporting an issue.
+- Realme GT 2 Pro (`RMX3300` / `RMX3301` / `RE547F` / `RE547FL1` / `RED8ACL1` / `ferrarri`)
 
 ## Usage
 
@@ -34,7 +21,7 @@ Run the tools in a Linux environment such as WSL, Ubuntu, or Deepin:
 ```shell
 sudo apt update
 sudo apt install git -y
-git clone https://github.com/toraidl/coloros_port.git
+git clone https://github.com/dollbluesvanus0/coloros_port.git
 cd coloros_port
 sudo ./setup.sh
 sudo ./port.sh /path/to/base-rom /path/to/port-rom

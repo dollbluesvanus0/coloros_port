@@ -90,8 +90,7 @@ Python. Если бинарники не собраны или отключен�
     `payload-gen`, при отсутствии бинарника (`rc=127`) или ошибке переходит на
     прямой `otatools/bin/delta_generator` (подпись ключом `otatools/key/testkey.pk8`
     + `zip -0` + `signapk.jar`), а при невозможности — на стандартный
-    `ota_from_target_files`. Для устройств без A/B (`is_ab_device == false`)
-    используется `ota_from_target_files`.
+    `ota_from_target_files`.
   - `rust`, `delta`, `stock`: принудительный выбор конкретного движка без
     скрытого отката на другие.
 - **Сжатие payload (`payload_compression` / `PORT_PAYLOAD_COMPRESSION`)**:

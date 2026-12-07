@@ -34,22 +34,22 @@ class PortScriptStaticRegressionTests(unittest.TestCase):
         self.assertIsNone(re.search(r'\[\[\s*port_vendor_brand\b', self.port_text))
 
         # SDK comparison must check $base_android_sdk, not $base_android_version
-        self.assertIn('if [[ $base_android_sdk -lt 33 ]];then', self.port_text)
+        self.assertIn('if [[ $base_android_sdk -ge 33 ]]; then', self.port_text)
         self.assertNotIn('$base_android_version -lt 33', self.port_text)
+        self.assertNotIn('$base_android_version -ge 33', self.port_text)
 
         # Invalid mv -rfv flag removed
         self.assertNotIn('mv -rfv', self.port_text)
 
         # vbmeta_system.img and $custom_bootimg_file typo fixes
-        self.assertIn('vbmeta_system.img', self.port_text)
         self.assertNotIn('vbmeta_sytem.img', self.port_text)
         self.assertIn('$custom_bootimg_file', self.port_text)
         self.assertNotIn('$custom_botimg_file', self.port_text)
 
-        # Duplicate BTFM elif removed
+        # Legacy A-only BTFM block removed
         self.assertEqual(
             len(re.findall(r'elif\s+\[\[\s+\$\{fwimg\}\s+==\s+"BTFM"\s+\]\]', self.port_text)),
-            1,
+            0,
         )
 
     def test_port_sh_guards_and_no_duplicate_overwrites_or_a17_compat(self):
@@ -948,9 +948,18 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             )
             self.assertEqual(meta_default['pre-device'], 'RED8ACL1')
             self.assertEqual(meta_override['pre-device'], 'RE547F')
+            for gt2_id in ('RE547F', 'RE547FL1', 'RED8ACL1', 'RMX3300', 'RMX3301', 'ferrarri'):
+                res_gt2 = self.run_bash(
+                    f'''
+                    source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                    _port::resolve_ota_pre_device "{gt2_id}"
+                    '''
+                )
+                self.assertEqual(res_gt2.returncode, 0, res_gt2.stderr)
+                self.assertEqual(res_gt2.stdout.strip(), 'RED8ACL1', gt2_id)
 
     def test_get_super_size_includes_realme_gt2_pro(self):
-        for dev in ('RE547F', 'RED8ACL1', 'RMX3300', 'RMX3301'):
+        for dev in ('RE547F', 'RE547FL1', 'RED8ACL1', 'RMX3300', 'RMX3301', 'ferrarri'):
             res = self.run_bash(f'bash bin/getSuperSize.sh "{dev}"')
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertEqual(res.stdout.strip(), '11274289152', dev)
@@ -1593,6 +1602,34 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             )
             self.assertEqual(res_fallback.returncode, 0, res_fallback.stdout + res_fallback.stderr)
             self.assertEqual((re547f_dir / 'boot_custom.img').read_bytes(), b'ak3-kernel-image')
+            self.assertEqual((images_dir / 'recovery.img').read_bytes(), b'zip-ofox-recovery')
+
+            # 6b. Global RMX3301/RED8ACL1 base resolves canonical devices/RE547F assets
+            shutil.move(str(ak_zip), str(re547f_dir / ak_zip.name))
+            shutil.move(str(rec_zip), str(re547f_dir / rec_zip.name))
+            (re547f_dir / 'boot_custom.img').unlink(missing_ok=True)
+            (images_dir / 'recovery.img').unlink(missing_ok=True)
+            red8acl1_dir = port_root / 'devices' / 'RED8ACL1'
+            res_global = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                work_dir="{port_root.as_posix()}"
+                base_product_device="RED8ACL1"
+                base_device_code="RMX3301"
+                enable_ksu="false"
+                PORT_CUSTOM_KERNEL=""
+                PORT_CUSTOM_DTBO=""
+                PORT_CUSTOM_RECOVERY=""
+                PORT_CUSTOM_VENDOR_BOOT=""
+                patch_kernel() {{
+                    cp -f -- "$1" "${{work_dir}}/devices/${{base_product_device}}/$3"
+                }}
+                _port::stage_custom_kernel || exit 2
+                _port::stage_custom_recovery || exit 3
+                '''
+            )
+            self.assertEqual(res_global.returncode, 0, res_global.stdout + res_global.stderr)
+            self.assertEqual((red8acl1_dir / 'boot_custom.img').read_bytes(), b'ak3-kernel-image')
             self.assertEqual((images_dir / 'recovery.img').read_bytes(), b'zip-ofox-recovery')
 
             # 7. patch_kernel must not touch or emit vendor_boot.img when dtb_file is empty

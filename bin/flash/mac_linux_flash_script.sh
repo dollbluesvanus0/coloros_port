@@ -137,7 +137,19 @@ if [ "$userspace" = "yes" ]; then
 fi
 
 device_product="$(get_fb_var product)"
-if [ "$device_product" != "device_code" ]; then
+_device_ok=false
+if [ "$device_product" = "device_code" ]; then
+	_device_ok=true
+else
+	case "device_code" in
+		RE547F|RE547FL1|RED8ACL1|RMX3300|RMX3301|ferrarri|taro)
+			case "$device_product" in
+				RE547F|RE547FL1|RED8ACL1|RMX3300|RMX3301|ferrarri|taro) _device_ok=true ;;
+			esac
+			;;
+	esac
+fi
+if [ "$_device_ok" != "true" ]; then
 	if [ "$LANG" = "C.UTF-8" ] || [ "$LANG" = "zh_CN.UTF-8" ]; then
 		echo "机型device_code校验失败 (检测到: ${device_product:-empty})，检查包是否匹配" >&2
 	elif [[ "$LANG" =~ ^zh_.*\.UTF-8$ ]]; then
