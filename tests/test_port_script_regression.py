@@ -1958,6 +1958,14 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
             self.assertFalse(staged_xml.exists())
 
+    def test_port_sh_gates_uaf_vip_binder_dmp_feature_and_charger_upgrade(self):
+        port_text = PORT_SH.read_text(encoding='utf-8')
+        self.assertIn('if [[ ${base_android_version} -le 14 ]]; then', port_text)
+        self.assertIn('ro.oplus.osense.uaf_vip_binder_enable=false', port_text)
+        self.assertIn('add_prop_v2 "ro.oplus.osense.uaf_vip_binder_enable" "false"', port_text)
+        self.assertIn('find build/portrom/images -maxdepth 4 -type d -name dmp', port_text)
+        self.assertNotIn('    "com.oplus.dmp.aiask_enable^AI搜索^args=\\"int:1\\""\n', port_text)
+
 
 if __name__ == '__main__':
     unittest.main()

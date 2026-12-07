@@ -975,7 +975,7 @@ fi
 
 if [[ ${port_android_version} -ge 15 ]]; then
 
-    if [[ ${base_android_version} == 14 ]]; then
+    if [[ ${base_android_version} -le 14 ]]; then
         charger_v3=$(find build/portrom/images/odm/bin/hw/ -type f -name "vendor.oplus.hardware.charger-V3-service" -print -quit)
         if [[ -f "${charger_v3}" ]];then
             if ensure_resource_available "devices/common/charger-v6-update.zip"; then
@@ -1344,13 +1344,15 @@ comment ro.product.oplus.device
 EOF
     if [[ $base_android_version -lt 15 ]] && [[ $port_android_version -gt 15 ]]; then
         printf 'comment ro.lcd.display.screen\ncomment ro.display.brightness\ncomment ro.oplus.lcd.display\n'
+        printf 'ro.oplus.osense.uaf_vip_binder_enable=false\n'
+    else
+        printf 'ro.oplus.osense.uaf_vip_binder_enable=true\n'
     fi
     printf 'ro.oplus.game.camera.support_1_0=true\nro.oplus.audio.quiet_start=true\n'
     printf 'debug.sf.oplus_display_trace.enable=0\n'
     printf 'debug.oplus.systrace_enhance=false\n'
     printf 'ro.audio.voiplog.on=false\n'
     printf 'persist.device_config.runtime_native_boot.iorap_perfetto_enable=false\n'
-    printf 'ro.oplus.osense.uaf_vip_binder_enable=true\n'
     printf 'persist.sys.oplus.nandswap=false\n'
     if [[ "$portIsOOS" == "true" ]]; then
         printf 'comment-force ro.oplus.camera.quickshare.support\n'
@@ -1398,7 +1400,11 @@ if [[ ${_prop_batch_v2_rc} -eq 127 ]]; then
     add_prop_v2 "debug.oplus.systrace_enhance" "false"
     add_prop_v2 "ro.audio.voiplog.on" "false"
     add_prop_v2 "persist.device_config.runtime_native_boot.iorap_perfetto_enable" "false"
-    add_prop_v2 "ro.oplus.osense.uaf_vip_binder_enable" "true"
+    if [[ $base_android_version -lt 15 ]] && [[ $port_android_version -gt 15 ]]; then
+        add_prop_v2 "ro.oplus.osense.uaf_vip_binder_enable" "false"
+    else
+        add_prop_v2 "ro.oplus.osense.uaf_vip_binder_enable" "true"
+    fi
     add_prop_v2 "persist.sys.oplus.nandswap" "false"
     if [[ $portIsOOS == "true" ]];then
         remove_prop_v2 "ro.oplus.camera.quickshare.support" force
@@ -1549,7 +1555,6 @@ app_features=(
     "com.oplus.aicall.call_translate"
     "com.oplus.gesture.camera_space_gesture_support^隔空手势" #需要替换RM设备的OplusGesture App才能开启
     "com.oplus.gesture.intelligent_perception"
-    "com.oplus.dmp.aiask_enable^AI搜索^args=\"int:1\""
     "os.graphic.gallery.photoeditor.aibesttake^最佳摄影功能^args=\"int:1\""
     "com.oplus.tips.os_recommend_page_index^新功能推荐^args=\"String:indexOS15_0_2_new\""
     "com.oplus.mediaturbo.transcoding^^args=\"boolean:true\""
@@ -1565,13 +1570,11 @@ app_features=(
     "com.oplus.aiwriter.input_entrance_enabled^^args=\"boolean:true\""
     "com.oplus.persona.card_datamining_support^^args=\"boolean:true\""
     "os.graphic.gallery.collage.livephoto^^args=\"boolean:true\""
-    "com.android.systemui.qs_deform_enable^^args=\"boolean:true\""
     "com.oplus.wallpapers.ai_camera_movement^^args=\"boolean:true\""
     "com.oplus.wallpapers.livephoto_wallpaper_support_hdr^^args=\"boolean:true\""
     "com.oplus.wallpapers.livephoto_wallpaper_support_4k^^args=\"boolean:true\""
     "com.oplus.gallery3d.aihd_support"
     "os.graphic.gallery.collage.asset_bounds_break^出圈^args=\"boolean:true\""
-    "os.graphic.gallery.collage.livephoto^^args=\"boolean:true\""
     "com.oplus.wallpapers.3d_wallpaper^3D壁纸^args=\"boolean:true\""
     "com.oplus.aipaint^^args=\"boolean:true\""
     "com.oplus.aipaint.function_switch^^args=\"boolean:true\""
@@ -1588,6 +1591,9 @@ _xml_add_main_features_script() {
     for entry in "${app_features[@]}"; do
         printf 'app_feature\t%s\n' "${entry}"
     done
+    if [[ -n "$(find build/portrom/images -maxdepth 4 -type d -name dmp -print -quit 2>/dev/null)" ]]; then
+        printf 'app_feature\tcom.oplus.dmp.aiask_enable^AI搜索^args="int:1"\n'
+    fi
     if [[ "${port_oplusrom_version}" == "16.0.1" ]]; then
         printf 'app_feature\tcom.oplus.wallpapers.ai_camera_movement^^args="boolean:true"\n'
     else
@@ -1619,6 +1625,9 @@ if [[ ${_xml_add_rc} -eq 127 ]]; then
     for app_feature in "${app_features[@]}"; do
         add_feature_v2 app_feature "$app_feature"
     done
+    if [[ -n "$(find build/portrom/images -maxdepth 4 -type d -name dmp -print -quit 2>/dev/null)" ]]; then
+        add_feature_v2 app_feature 'com.oplus.dmp.aiask_enable^AI搜索^args="int:1"'
+    fi
 
      if [[ ${port_oplusrom_version} == "16.0.1" ]];then
         add_feature_v2  app_feature  "com.oplus.wallpapers.ai_camera_movement^^args=\"boolean:true\""

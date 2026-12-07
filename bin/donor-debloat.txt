@@ -1,4 +1,7 @@
 # Donor-only removal before device/base replacements. Paths relative to images/.
+# Keep PhoneNOAreaInquireProvider, Health, dmp, and KeKeAppDetail: SystemUI,
+# Metis, Contacts (acore), and system_server (OplusVirtualAppManager) poll
+# their providers/packages continuously if removed.
 my_preload/del-app
 my_stock/priv-app/OplusGames
 my_stock/del-app/KeKeUserCenterMember
@@ -29,7 +32,6 @@ my_stock/app/KeKePay
 my_stock/app/MSPService
 my_stock/app/OplusOperationManual
 my_stock/app/OplusPhoneActivation
-my_stock/app/PhoneNOAreaInquireProvider
 my_stock/app/Pictorial
 my_stock/app/Portrait
 my_stock/app/SceneMode
@@ -42,7 +44,6 @@ my_stock/del-app/BrowserVideo
 my_stock/del-app/FamilyGuard
 my_stock/del-app/FinShellWallet
 my_stock/del-app/Gamecenter
-my_stock/del-app/Health
 my_stock/del-app/KeKeThemeSpace
 my_stock/del-app/Music
 my_stock/del-app/OPCommunity
@@ -60,7 +61,6 @@ my_stock/priv-app/CodeBook
 my_stock/priv-app/Cota
 my_stock/priv-app/CTAutoRegist
 my_stock/priv-app/DCS
-my_stock/priv-app/dmp
 my_stock/priv-app/HeyCast
 my_stock/priv-app/LinktoWindows
 my_stock/priv-app/NumberRecognition
@@ -87,7 +87,6 @@ my_stock/del-app/OppoTranslation
 my_stock/del-app/RMCommCN
 my_stock/del-app/RMStoreCN
 my_stock/del-app/RMrealmeLinkExp_region
-my_stock/priv-app/KeKeAppDetail
 my_stock/priv-app/KeKeMarket
 my_stock/priv-app/KeKeOplusThemeStore-CN
 my_stock/priv-app/KeKeUserCenter
