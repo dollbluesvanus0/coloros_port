@@ -176,7 +176,10 @@ install_kernelsu="$(_port::lower "$(port_config_get install_kernelsu true)")"
 install_keyboard="$(_port::lower "$(port_config_get install_keyboard true)")"
 ui_boot_dexopt="$(_port::lower "$(port_config_get ui_boot_dexopt true)")"
 logd_lite="$(_port::lower "$(port_config_get logd_lite false)")"
-for _app_flag_name in install_via install_play_store install_kernelsu install_keyboard ui_boot_dexopt logd_lite; do
+enable_play_integrity_preset="$(_port::lower "$(port_config_get enable_play_integrity_preset true)")"
+susfs_module_repo="$(port_config_get susfs_module_repo 'dollbluesvanus0/android_kernel_common_oneplus_sm8450')"
+pif_repo="$(port_config_get pif_repo 'osm0sis/PlayIntegrityFork')"
+for _app_flag_name in install_via install_play_store install_kernelsu install_keyboard ui_boot_dexopt logd_lite enable_play_integrity_preset; do
     _app_flag_val="${!_app_flag_name}"
     if [[ "${_app_flag_val}" != true && "${_app_flag_val}" != false ]]; then
         error "${_app_flag_name} 必须为 true 或 false" "${_app_flag_name} must be true or false"
@@ -186,6 +189,9 @@ done
 export PORT_INSTALL_KEYBOARD="${PORT_INSTALL_KEYBOARD:-${install_keyboard}}"
 export PORT_UI_BOOT_DEXOPT="${PORT_UI_BOOT_DEXOPT:-${ui_boot_dexopt}}"
 export PORT_LOGD_LITE="${PORT_LOGD_LITE:-${logd_lite}}"
+export PORT_ENABLE_PI_PRESET="${PORT_ENABLE_PI_PRESET:-${enable_play_integrity_preset}}"
+export PORT_SUSFS_MODULE_REPO="${PORT_SUSFS_MODULE_REPO:-${susfs_module_repo}}"
+export PORT_PIF_REPO="${PORT_PIF_REPO:-${pif_repo}}"
 if [[ "${repackext4}" == true ]]; then
     pack_type=EXT
 elif [[ "${repackext4}" == false ]]; then
@@ -2491,6 +2497,11 @@ fi
 # not ship that binary payload; absent assets are a clean no-op.
 if ! _port::stage_patch_teesim; then
     error "TEE simulator 集成失败" "TEE simulator integration failed"
+    exit 1
+fi
+
+if ! _port::stage_play_integrity_preset "build/portrom/images"; then
+    error "Play Integrity 预设模块集成失败" "Play Integrity preset module integration failed"
     exit 1
 fi
 

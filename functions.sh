@@ -4624,7 +4624,13 @@ _port::register_system_ext_entry() {
     local mode="${6:-0644}"
     local se_contexts="${image_root}/config/system_ext_file_contexts"
     local se_fs_config="${image_root}/config/system_ext_fs_config"
-    local escaped_fc="/${rel_path//./\\.}"
+    local escaped_fc="/${rel_path}"
+    escaped_fc="${escaped_fc//./\\.}"
+    escaped_fc="${escaped_fc//+/\\+}"
+    escaped_fc="${escaped_fc//[/\\[}"
+    escaped_fc="${escaped_fc//]/\\]}"
+    escaped_fc="${escaped_fc//(/\\(}"
+    escaped_fc="${escaped_fc//)/\\)}"
 
     if [[ -f "${se_contexts}" ]] && ! grep -qF "${escaped_fc} " "${se_contexts}"; then
         printf '%s %s\n' "${escaped_fc}" "${se_label}" >> "${se_contexts}"
@@ -5306,10 +5312,17 @@ _port::install_preinstalled_apps() {
                 fi
             fi
         fi
-        _port::install_apk_to_partition "${ksu_apk}" "KernelSU" "product/app" || return 1
+        local ksu_preset_dir="${image_root}/system_ext/etc/ksu_preset"
+        rm -rf -- "${image_root}/product/app/KernelSU"
+        mkdir -p "${ksu_preset_dir}" || return 1
+        cp -f -- "${ksu_apk}" "${ksu_preset_dir}/KernelSU.apk" || return 1
+        chmod 0644 "${ksu_preset_dir}/KernelSU.apk" 2>/dev/null || true
+        _port::register_system_ext_entry "${image_root}" "system_ext/etc/ksu_preset" "u:object_r:system_file:s0" 0 0 0755
+        _port::register_system_ext_entry "${image_root}" "system_ext/etc/ksu_preset/KernelSU.apk" "u:object_r:system_file:s0" 0 0 0644
         _port::stage_kernelsu_data_installer "${image_root}" "true" || return 1
-        green "已预装 KernelSU 管理器" "Preinstalled KernelSU Manager"
+        green "已预置 KernelSU 管理器 (user-app 安装包)" "Staged KernelSU Manager for one-time user-app install"
     else
+        rm -rf -- "${image_root}/product/app/KernelSU" "${image_root}/system_ext/etc/ksu_preset/KernelSU.apk"
         _port::stage_kernelsu_data_installer "${image_root}" "false" || return 1
     fi
 
@@ -5397,17 +5410,27 @@ _port::stage_kernelsu_data_installer() {
     mkdir -p "$(dirname "${sh_file}")" "$(dirname "${rc_file}")" || return 1
     cat <<'EOF' > "${sh_file}"
 #!/system/bin/sh
-# Ensure KernelSU Manager lives under /data/app/<pkg>-*/base.apk so
-# KernelSU throne_tracker can locate and authenticate it automatically.
-KSU_APK="/product/app/KernelSU/KernelSU.apk"
+# Install KernelSU Manager once as a user app under /data/app/<pkg>-*/base.apk
+# so KernelSU throne_tracker authenticates it while keeping /product/app clean
+# and allowing the user to hide or uninstall it afterwards.
+KSU_APK="/system_ext/etc/ksu_preset/KernelSU.apk"
+MARKER="/data/local/tmp/.coloros_port_ksu_installed"
 [ -f "${KSU_APK}" ] || exit 0
+[ "$(/system/bin/getprop persist.sys.coloros_port.ksu_installed 2>/dev/null)" = "1" ] && exit 0
+[ -f "${MARKER}" ] && exit 0
 
 case "$(/system/bin/pm path me.weishu.kernelsu 2>/dev/null)" in
-    *:/data/app/*) exit 0 ;;
+    *:/data/app/*)
+        /system/bin/setprop persist.sys.coloros_port.ksu_installed 1 >/dev/null 2>&1 || true
+        touch "${MARKER}" 2>/dev/null || true
+        exit 0
+        ;;
 esac
 
 for _attempt in 1 2 3; do
     if /system/bin/pm install -r -d "${KSU_APK}" >/dev/null 2>&1; then
+        /system/bin/setprop persist.sys.coloros_port.ksu_installed 1 >/dev/null 2>&1 || true
+        touch "${MARKER}" 2>/dev/null || true
         exit 0
     fi
     sleep 3
@@ -5436,12 +5459,30 @@ _port::stage_patch_teesim() {
     local src="devices/common/oplus_identity_teesim"
     local out="build/portrom/images"
     local teesim_root="$out/system/system/oplus/teesim"
+    local root="${work_dir:-.}"
+    local payload_zip="${src}/payload.zip"
+
+    if [[ ! -f "${payload_zip}" && -n "${PORT_TEESIM_PAYLOAD_URL:-}" ]]; then
+        local cached_payload="${root}/assets/preinstall/teesim-payload.zip"
+        mkdir -p "$(dirname "${cached_payload}")" || return 1
+        blue "下载 TEESimulator payload.zip..." "Downloading TEESimulator payload.zip..."
+        if curl -fsSL --connect-timeout 15 --max-time 180 --retry 2 --retry-delay 2 \
+            -o "${cached_payload}" -- "${PORT_TEESIM_PAYLOAD_URL}" 2>/dev/null \
+            && unzip -tq "${cached_payload}" >/dev/null 2>&1; then
+            payload_zip="${cached_payload}"
+        else
+            rm -f -- "${cached_payload}"
+            yellow "TEESimulator payload 下载失败，跳过原生集成" \
+                "TEESimulator payload download failed; skipping native integration"
+            return 0
+        fi
+    fi
 
     # The native payload is not built by the ROM pipeline itself.  It is
     # produced by the reference Gradle/CMake build (see
     # work/teesim-port/README.md) and copied here as an opaque zip so the
     # ROM tree stays reproducible without a Rust/NDK toolchain.
-    if [[ ! -d "${src}" || ! -f "${src}/payload.zip" ]]; then
+    if [[ ! -f "${payload_zip}" ]]; then
         yellow "TEE simulator payload not found; skipping native integration" \
             "TEE simulator payload not found; skipping native integration"
         return 0
@@ -5450,7 +5491,7 @@ _port::stage_patch_teesim() {
     local payload
     payload=$(mktemp -d "${TMPDIR:-/tmp}/teesim-payload.XXXXXX")
     trap 'rm -rf -- "${payload}"' RETURN
-    unzip -qo "${src}/payload.zip" -d "${payload}"
+    unzip -qo "${payload_zip}" -d "${payload}"
 
     local arch="arm64-v8a"
     if [[ ! -d "${payload}/${arch}" ]]; then
@@ -5527,15 +5568,37 @@ _port::stage_patch_teesim() {
 
     # Default config: the daemon reads profiles from /data/adb/teesim.  Seed
     # the same default used by the reference module so GMS/Play Store are
-    # covered as soon as the user drops a keybox in place.
+    # covered on first boot.
     if [[ -f "${payload}/config.default.json" ]]; then
         install -m 0644 "${payload}/config.default.json" \
             "${etc}/oplus-teesim-config.json"
     fi
 
+    # Optional user-supplied keybox.xml (never committed to git; supplied via
+    # PORT_PI_KEYBOX_PATH or local gitignored keybox.xml).
+    local keybox_src=""
+    if [[ -n "${PORT_PI_KEYBOX_PATH:-}" && -s "${PORT_PI_KEYBOX_PATH}" ]]; then
+        keybox_src="${PORT_PI_KEYBOX_PATH}"
+    elif [[ -s "${src}/keybox.xml" ]]; then
+        keybox_src="${src}/keybox.xml"
+    fi
+    if [[ -n "${keybox_src}" ]]; then
+        install -m 0600 "${keybox_src}" "${etc}/oplus-teesim-keybox.xml"
+        if [[ -f "${system_fs_config}" ]]; then
+            local kb_fs="system/system/etc/oplus-teesim-keybox.xml"
+            if grep -qE "^${kb_fs}[[:space:]]" "${system_fs_config}"; then
+                sed -i -E "s|^${kb_fs}[[:space:]].*|${kb_fs} 0 0 0600|" "${system_fs_config}"
+            else
+                printf '%s 0 0 0600\n' "${kb_fs}" >> "${system_fs_config}"
+            fi
+        fi
+    else
+        rm -f -- "${etc}/oplus-teesim-keybox.xml"
+    fi
+
     # A small launcher that behaves like the reference module's module/daemon:
-    # it execs app_process with the dex path and passes the payload root as
-    # both the app-process classpath directory and the Injector module dir.
+    # it seeds /data/adb/teesim on first boot and execs app_process with the
+    # dex path and payload root.
     cat > "${bin}/oplus-teesim-daemon" <<'EOF'
 #!/system/bin/sh
 # Launches the TEE simulator control daemon (see stage 475).
@@ -5543,6 +5606,16 @@ case "$(getprop persist.sys.oplus_teesim.enable)" in
     true|1) ;;
     *) echo "teesim: disabled via persist.sys.oplus_teesim.enable" >&2; exit 0 ;;
 esac
+mkdir -p /data/adb/teesim 2>/dev/null || true
+chmod 0700 /data/adb/teesim 2>/dev/null || true
+if [ ! -f /data/adb/teesim/config.json ] && [ -f /system/etc/oplus-teesim-config.json ]; then
+    cp -f /system/etc/oplus-teesim-config.json /data/adb/teesim/config.json 2>/dev/null || true
+    chmod 0600 /data/adb/teesim/config.json 2>/dev/null || true
+fi
+if [ ! -f /data/adb/teesim/keybox.xml ] && [ -f /system/etc/oplus-teesim-keybox.xml ]; then
+    cp -f /system/etc/oplus-teesim-keybox.xml /data/adb/teesim/keybox.xml 2>/dev/null || true
+    chmod 0600 /data/adb/teesim/keybox.xml 2>/dev/null || true
+fi
 ROOT=/system/oplus/teesim
 if [ ! -f "$ROOT/classes.dex" ]; then
   echo "teesim: classes.dex missing under $ROOT" >&2
@@ -5631,7 +5704,8 @@ EOF
         for entry in \
             "${ctx_prefix}/bin/oplus-teesim-uds" \
             "${ctx_prefix}/oplus/teesim(/.*)?" \
-            "${ctx_prefix}/etc/oplus-teesim-config.json"; do
+            "${ctx_prefix}/etc/oplus-teesim-config.json" \
+            "${ctx_prefix}/etc/oplus-teesim-keybox.xml"; do
             if ! grep -Fq "${entry}" "${ctx_file}"; then
                 printf '%s u:object_r:system_file:s0\n' "${entry}" \
                     >> "${ctx_file}"
@@ -5669,6 +5743,245 @@ EOF
 
     blue "TEE simulator native payload installed" \
         "TEE simulator native payload installed"
+}
+
+_port::resolve_ksu_module_zip() {
+    local label="$1"
+    local local_glob="$2"
+    local repo_slug="$3"
+    local asset_regex="$4"
+    local cache_name="$5"
+    local root="${work_dir:-.}"
+    local preset_src="${root}/devices/common/ksu_preset"
+    local cache_dir="${root}/assets/preinstall"
+    local candidate=""
+
+    if [[ -d "${preset_src}" ]]; then
+        candidate="$(find "${preset_src}" -maxdepth 1 -type f -name "${local_glob}" | sort | head -n1)"
+        if [[ -n "${candidate}" && -f "${candidate}" ]] && unzip -tq "${candidate}" >/dev/null 2>&1; then
+            printf '%s\n' "${candidate}"
+            return 0
+        fi
+    fi
+
+    local cached_zip="${cache_dir}/${cache_name}"
+    if [[ -f "${cached_zip}" ]] && unzip -tq "${cached_zip}" >/dev/null 2>&1; then
+        printf '%s\n' "${cached_zip}"
+        return 0
+    fi
+
+    local owner="${repo_slug%%/*}"
+    local repo="${repo_slug#*/}"
+    if [[ -z "${owner}" || -z "${repo}" || "${owner}" == "${repo_slug}" ]]; then
+        yellow "无效的 KSU 模块仓库配置 (${label}): ${repo_slug}" \
+            "Invalid KSU module repo (${label}): ${repo_slug}"
+        return 1
+    fi
+
+    mkdir -p "${cache_dir}" || return 1
+    local doc_tmp dl_url=""
+    doc_tmp="$(mktemp "${cache_dir}/.mod_release.XXXXXX")" || return 1
+    if _port::fetch_github_latest_release_doc "${owner}" "${repo}" "${doc_tmp}"; then
+        dl_url="$(_port::extract_github_asset_url "${doc_tmp}" "${owner}" "${repo}" "${asset_regex}" 2>/dev/null || true)"
+    fi
+    rm -f -- "${doc_tmp}"
+
+    if [[ -z "${dl_url}" ]]; then
+        yellow "未找到 ${label} 模块发布包 (${repo_slug})" \
+            "Release asset not found for ${label} module (${repo_slug})"
+        return 1
+    fi
+
+    blue "下载 ${label} KSU 模块..." "Downloading ${label} KSU module..."
+    if curl -fsSL --connect-timeout 15 --max-time 180 --retry 2 --retry-delay 2 \
+        -o "${cached_zip}" -- "${dl_url}" 2>/dev/null \
+        && unzip -tq "${cached_zip}" >/dev/null 2>&1; then
+        printf '%s\n' "${cached_zip}"
+        return 0
+    fi
+
+    rm -f -- "${cached_zip}"
+    yellow "下载 ${label} 模块失败: ${dl_url}" "Failed to download ${label} module: ${dl_url}"
+    return 1
+}
+
+_port::stage_play_integrity_preset() {
+    local image_root="${1:-build/portrom/images}"
+    local enabled="${PORT_ENABLE_PI_PRESET:-${enable_play_integrity_preset:-true}}"
+    local preset_rel="system_ext/etc/ksu_preset/modules"
+    local sh_rel="system_ext/bin/coloros_port_pi_init.sh"
+    local rc_rel="system_ext/etc/init/coloros_port_pi_init.rc"
+    local preset_dir="${image_root}/${preset_rel}"
+    local sh_file="${image_root}/${sh_rel}"
+    local rc_file="${image_root}/${rc_rel}"
+
+    if [[ "${enabled}" != "true" ]]; then
+        rm -rf -- "${preset_dir}" "${sh_file}" "${rc_file}"
+        return 0
+    fi
+    [[ -d "${image_root}/system_ext/etc" ]] || return 0
+
+    local susfs_repo="${PORT_SUSFS_MODULE_REPO:-${susfs_module_repo:-dollbluesvanus0/android_kernel_common_oneplus_sm8450}}"
+    local pif_repo_slug="${PORT_PIF_REPO:-${pif_repo:-osm0sis/PlayIntegrityFork}}"
+    local strict="${PORT_PI_STRICT:-false}"
+
+    rm -rf -- "${preset_dir}"
+    mkdir -p "${preset_dir}" "$(dirname "${sh_file}")" "$(dirname "${rc_file}")" || return 1
+
+    local staged_count=0
+    local spec mod_zip
+    for spec in \
+        "susfs4ksu|ksu_module_susfs*.zip|${susfs_repo}|ksu_module_susfs[^\"]*\\.zip|ksu_module_susfs.zip" \
+        "PlayIntegrityFork|PlayIntegrityFork*.zip|${pif_repo_slug}|PlayIntegrityFork[^\"]*\\.zip|PlayIntegrityFork.zip"; do
+        IFS='|' read -r mod_label mod_glob mod_repo mod_regex mod_cache <<< "${spec}"
+        mod_zip=""
+        if ! mod_zip="$(_port::resolve_ksu_module_zip "${mod_label}" "${mod_glob}" "${mod_repo}" "${mod_regex}" "${mod_cache}")"; then
+            if [[ "${strict}" == "true" ]]; then
+                return 1
+            fi
+            continue
+        fi
+
+        local extract_tmp
+        extract_tmp="$(mktemp -d "${TMPDIR:-/tmp}/ksu-mod.XXXXXX")" || return 1
+        if ! unzip -oq "${mod_zip}" -d "${extract_tmp}" >/dev/null 2>&1; then
+            rm -rf -- "${extract_tmp}"
+            if [[ "${strict}" == "true" ]]; then
+                return 1
+            fi
+            continue
+        fi
+        rm -rf -- "${extract_tmp}/META-INF"
+
+        local mod_id=""
+        if [[ -f "${extract_tmp}/module.prop" ]]; then
+            mod_id="$(sed -n 's/^id=//p' "${extract_tmp}/module.prop" | tr -d '\r\n' | head -n1)"
+        fi
+        mod_id="${mod_id//[^A-Za-z0-9._-]/_}"
+        [[ -n "${mod_id}" ]] || mod_id="${mod_label}"
+
+        mkdir -p "${preset_dir}/${mod_id}" || {
+            rm -rf -- "${extract_tmp}"
+            return 1
+        }
+        cp -a "${extract_tmp}/." "${preset_dir}/${mod_id}/" || {
+            rm -rf -- "${extract_tmp}"
+            return 1
+        }
+        rm -rf -- "${extract_tmp}"
+
+        # Keep PlayIntegrityFork focused on device/fingerprint props while
+        # TEESimulator handles KeyMint attestation (avoid double spoofing).
+        local pif_cfg
+        for pif_cfg in "${preset_dir}/${mod_id}/custom.pif.prop" "${preset_dir}/${mod_id}/pif.prop"; do
+            if [[ -f "${pif_cfg}" ]]; then
+                if grep -q '^spoofProvider=' "${pif_cfg}" 2>/dev/null; then
+                    sed -i 's/^spoofProvider=.*/spoofProvider=0/' "${pif_cfg}" || return 1
+                else
+                    printf '\nspoofProvider=0\n' >> "${pif_cfg}" || return 1
+                fi
+            fi
+        done
+        if [[ -f "${preset_dir}/${mod_id}/custom.pif.json" ]]; then
+            sed -i 's/"spoofProvider"[[:space:]]*:[[:space:]]*true/"spoofProvider": false/g; s/"spoofProvider"[[:space:]]*:[[:space:]]*"1"/"spoofProvider": "0"/g' \
+                "${preset_dir}/${mod_id}/custom.pif.json" || return 1
+        fi
+        staged_count=$((staged_count + 1))
+    done
+
+    _port::register_system_ext_entry "${image_root}" "system_ext/etc/ksu_preset" "u:object_r:system_file:s0" 0 0 0755
+    _port::register_system_ext_entry "${image_root}" "${preset_rel}" "u:object_r:system_file:s0" 0 0 0755
+
+    local rel_entry mode
+    while IFS= read -r -d '' rel_entry; do
+        rel_entry="${rel_entry#${image_root}/}"
+        _port::register_system_ext_entry "${image_root}" "${rel_entry}" "u:object_r:system_file:s0" 0 0 0755
+    done < <(find "${preset_dir}" -mindepth 1 -type d -print0 2>/dev/null)
+
+    while IFS= read -r -d '' rel_entry; do
+        rel_entry="${rel_entry#${image_root}/}"
+        mode="0644"
+        case "${rel_entry}" in
+            *.sh|*/bin/*|*/tools/*|*/ksu_susfs*|*/sus_su*) mode="0755" ;;
+        esac
+        chmod "${mode}" "${image_root}/${rel_entry}" 2>/dev/null || true
+        _port::register_system_ext_entry "${image_root}" "${rel_entry}" "u:object_r:system_file:s0" 0 0 "${mode}"
+    done < <(find "${preset_dir}" -type f -print0 2>/dev/null)
+
+    cat <<'EOF' > "${sh_file}"
+#!/system/bin/sh
+# Deploy bundled KernelSU Play Integrity modules once after Format Data.
+MARKER="/data/adb/.coloros_port_pi_inited"
+PRESET_DIR="/system_ext/etc/ksu_preset/modules"
+MODULES_DIR="/data/adb/modules"
+
+[ -f "${MARKER}" ] && exit 0
+[ -d "${PRESET_DIR}" ] || exit 0
+[ -d /data/adb ] || mkdir -p /data/adb || exit 0
+
+mkdir -p "${MODULES_DIR}"
+chmod 0755 /data/adb "${MODULES_DIR}" 2>/dev/null || true
+
+for mod_src in "${PRESET_DIR}"/*; do
+    [ -d "${mod_src}" ] || continue
+    mod_id="${mod_src##*/}"
+    mod_dst="${MODULES_DIR}/${mod_id}"
+    if [ ! -d "${mod_dst}" ]; then
+        cp -af "${mod_src}" "${mod_dst}" 2>/dev/null || cp -a "${mod_src}" "${mod_dst}" 2>/dev/null || continue
+    fi
+    find "${mod_dst}" -type d -exec chmod 0755 {} + 2>/dev/null || true
+    find "${mod_dst}" -type f -name '*.sh' -exec chmod 0755 {} + 2>/dev/null || true
+    for bin_dir in "${mod_dst}/bin" "${mod_dst}/tools"; do
+        if [ -d "${bin_dir}" ]; then
+            chmod -R 0755 "${bin_dir}" 2>/dev/null || true
+        fi
+    done
+    find "${mod_dst}" -maxdepth 2 -type f \( -name 'ksu_susfs*' -o -name 'sus_su*' \) -exec chmod 0755 {} + 2>/dev/null || true
+done
+
+for pif_dir in "${MODULES_DIR}"/*; do
+    [ -d "${pif_dir}" ] || continue
+    for pif_cfg in "${pif_dir}/custom.pif.prop" "${pif_dir}/pif.prop"; do
+        if [ -f "${pif_cfg}" ]; then
+            if grep -q '^spoofProvider=' "${pif_cfg}" 2>/dev/null; then
+                sed -i 's/^spoofProvider=.*/spoofProvider=0/' "${pif_cfg}" 2>/dev/null || true
+            else
+                printf '\nspoofProvider=0\n' >> "${pif_cfg}" 2>/dev/null || true
+            fi
+        fi
+    done
+    if [ -f "${pif_dir}/custom.pif.json" ]; then
+        sed -i 's/"spoofProvider"[[:space:]]*:[[:space:]]*true/"spoofProvider": false/g; s/"spoofProvider"[[:space:]]*:[[:space:]]*"1"/"spoofProvider": "0"/g' \
+            "${pif_dir}/custom.pif.json" 2>/dev/null || true
+    fi
+done
+
+restorecon -R /data/adb >/dev/null 2>&1 || true
+touch "${MARKER}" 2>/dev/null || true
+EOF
+    chmod 0755 "${sh_file}" 2>/dev/null || true
+
+    cat <<'EOF' > "${rc_file}"
+service coloros_port_pi_init /system/bin/sh /system_ext/bin/coloros_port_pi_init.sh
+    class main
+    user root
+    group root
+    seclabel u:r:su:s0
+    disabled
+    oneshot
+
+on post-fs-data
+    start coloros_port_pi_init
+
+on property:sys.boot_completed=1
+    start coloros_port_pi_init
+EOF
+    chmod 0644 "${rc_file}" 2>/dev/null || true
+
+    _port::register_system_ext_entry "${image_root}" "${sh_rel}" "u:object_r:system_file:s0" 0 2000 0755
+    _port::register_system_ext_entry "${image_root}" "${rc_rel}" "u:object_r:system_file:s0" 0 0 0644
+    green "已部署 Play Integrity 预设模块 (${staged_count} 个)" \
+        "Staged Play Integrity KSU preset (${staged_count} module(s))"
 }
 
 # Append a small CIL block to the platform policy.  Re-running this stage is

@@ -37,6 +37,15 @@ on:
         description: Optional pre-device override in OTA metadata (e.g. rmx3301 or RED8ACL1)
         required: false
         type: string
+      enable_play_integrity_preset:
+        description: Stage Play Integrity KSU module preset (susfs4ksu + PlayIntegrityFork)
+        required: false
+        default: true
+        type: boolean
+      teesim_payload_url:
+        description: Optional HTTPS URL to TEESimulator payload.zip
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -220,8 +229,24 @@ jobs:
           SECOND_PORT_ROM_URL: ${{ env.SECOND_PORT_ROM_URL }}
           PORT_PARTS: ${{ inputs.port_parts }}
           PORT_OTA_PRE_DEVICE: ${{ inputs.ota_pre_device }}
+          PORT_ENABLE_PI_PRESET: ${{ inputs.enable_play_integrity_preset }}
+          PORT_TEESIM_PAYLOAD_URL: ${{ inputs.teesim_payload_url }}
+          PI_KEYBOX_XML_B64: ${{ secrets.PI_KEYBOX_XML_B64 }}
         run: |
           set -euo pipefail
+          keybox_tmp=""
+          cleanup_keybox() {
+            if [[ -n "${keybox_tmp}" ]]; then
+              rm -f -- "${keybox_tmp}"
+            fi
+          }
+          trap cleanup_keybox EXIT
+          if [[ -n "${PI_KEYBOX_XML_B64:-}" ]]; then
+            keybox_tmp="$PWD/build/ci-inputs/keybox.xml"
+            printf '%s' "${PI_KEYBOX_XML_B64}" | base64 -d > "${keybox_tmp}"
+            chmod 600 "${keybox_tmp}"
+            export PORT_PI_KEYBOX_PATH="${keybox_tmp}"
+          fi
           args=("$PWD/build/ci-inputs/base.zip" "$PWD/build/ci-inputs/port.zip")
           if [[ -n "${SECOND_PORT_ROM_URL:-}" ]]; then
             args+=("$PWD/build/ci-inputs/second.zip" "${PORT_PARTS//,/ }")

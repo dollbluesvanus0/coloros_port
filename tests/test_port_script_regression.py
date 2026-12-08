@@ -573,18 +573,22 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             priv_xml = port / 'product' / 'etc' / 'permissions' / 'privapp-permissions-phonesky.xml'
             self.assertTrue(priv_xml.is_file())
             self.assertIn('com.android.vending', priv_xml.read_text(encoding='utf-8'))
-            self.assertTrue((port / 'product' / 'app' / 'KernelSU' / 'KernelSU.apk').is_file())
-            self.assertEqual((port / 'product' / 'app' / 'KernelSU' / 'lib' / 'arm64' / 'libksud.so').read_bytes(), b'elf-so')
+            self.assertFalse((port / 'product' / 'app' / 'KernelSU').exists())
+            self.assertTrue((port / 'system_ext' / 'etc' / 'ksu_preset' / 'KernelSU.apk').is_file())
 
             ksu_sh = port / 'system_ext' / 'bin' / 'coloros_port_ksu_install.sh'
             ksu_rc = port / 'system_ext' / 'etc' / 'init' / 'coloros_port_ksu_install.rc'
             self.assertTrue(ksu_sh.is_file())
             self.assertTrue(ksu_rc.is_file())
+            self.assertIn('/system_ext/etc/ksu_preset/KernelSU.apk', ksu_sh.read_text(encoding='utf-8'))
+            self.assertIn('.coloros_port_ksu_installed', ksu_sh.read_text(encoding='utf-8'))
             self.assertIn('pm install -r -d "${KSU_APK}"', ksu_sh.read_text(encoding='utf-8'))
             self.assertIn('seclabel u:r:shell:s0', ksu_rc.read_text(encoding='utf-8'))
             self.assertIn('property:sys.user.0.ce_available=true', ksu_rc.read_text(encoding='utf-8'))
             se_ctx = (cfg / 'system_ext_file_contexts').read_text(encoding='utf-8')
             se_fs = (cfg / 'system_ext_fs_config').read_text(encoding='utf-8')
+            self.assertIn('/system_ext/etc/ksu_preset/KernelSU\\.apk u:object_r:system_file:s0', se_ctx)
+            self.assertIn('system_ext/etc/ksu_preset/KernelSU.apk 0 0 0644', se_fs)
             self.assertEqual(se_ctx.count('coloros_port_ksu_install\\.sh'), 1)
             self.assertEqual(se_ctx.count('coloros_port_ksu_install\\.rc'), 1)
             self.assertEqual(se_fs.count('system_ext/bin/coloros_port_ksu_install.sh 0 2000 0755'), 1)
@@ -909,7 +913,8 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
                 '''
             )
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-            self.assertTrue((port / 'product' / 'app' / 'KernelSU' / 'KernelSU.apk').is_file())
+            self.assertFalse((port / 'product' / 'app' / 'KernelSU').exists())
+            self.assertTrue((port / 'system_ext' / 'etc' / 'ksu_preset' / 'KernelSU.apk').is_file())
 
     def test_write_ota_metadata_normalizes_rmx3300_and_respects_override(self):
         with tempfile.TemporaryDirectory() as td:
@@ -1034,7 +1039,8 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertTrue((root / 'assets' / 'preinstall' / 'KernelSU-run-44884831714.apk').is_file())
-            self.assertTrue((port / 'product' / 'app' / 'KernelSU' / 'KernelSU.apk').is_file())
+            self.assertFalse((port / 'product' / 'app' / 'KernelSU').exists())
+            self.assertTrue((port / 'system_ext' / 'etc' / 'ksu_preset' / 'KernelSU.apk').is_file())
 
     def test_patch_apollo_backlight_xml_normalizes_pcc_and_preserves_nits(self):
         port_text = PORT_SH.read_text(encoding='utf-8')

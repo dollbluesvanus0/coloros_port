@@ -87,3 +87,9 @@ ui_boot_dexopt=true
 
 # Reduce logd ring buffer size and disable flow-control load profiling (keep false for debugging)
 logd_lite=false
+
+# Play Integrity / KSU 预设模块自动部署 (susfs4ksu + PlayIntegrityFork，配合 TEESimulator 使用)
+# Play Integrity / KSU preset module auto-deployment (susfs4ksu + PlayIntegrityFork alongside TEESimulator)
+enable_play_integrity_preset=true
+susfs_module_repo=dollbluesvanus0/android_kernel_common_oneplus_sm8450
+pif_repo=osm0sis/PlayIntegrityFork

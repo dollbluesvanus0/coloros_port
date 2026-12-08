@@ -5,4 +5,7 @@ assets/
 __pycache__/
 *.py[cod]
 tools-rust/target/
+devices/common/oplus_identity_teesim/keybox.xml
+devices/common/ksu_preset/keybox.xml
+**/keybox.xml
 
