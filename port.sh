@@ -1426,6 +1426,9 @@ cp -f build/portrom/images/my_product/etc/permissions/*.xml tmp/etc/permissions/
 cp -f build/portrom/images/my_product/etc/extension/*.xml tmp/etc/extension/
 cp -rf build/baserom/images/my_product/etc/permissions/*.xml build/portrom/images/my_product/etc/permissions/
 find tmp/etc/permissions/ -type f \( -name "multimedia*.xml" -o -name "*permissions*.xml" -o -name "*google*.xml" -o -name "*configs*.xml" -o -name "*gsm*.xml" -o -name "feature_activity_preload.xml" -o -name "*gemini*.xml" -o -name "*gms*.xml" -o -name "*camera*.xml" \) -exec cp -f {} build/portrom/images/my_product/etc/permissions/ \;
+if [[ -f build/portrom/images/my_product/etc/permissions/oplus.product.display_features.xml ]] && [[ ! -f build/baserom/images/my_product/etc/permissions/oplus.product.display_features.xml ]]; then
+    rm -f build/portrom/images/my_product/etc/permissions/oplus.product.display_features.xml
+fi
 
 
 if [[ $regionmark != "CN" ]];then
@@ -1451,6 +1454,9 @@ cp -rf  build/baserom/images/my_product/etc/refresh_rate_config.xml build/portro
 #cp -rf build/baserom/images/my_product/etc/extension/*.xml build/portrom/images/my_product/etc/extension/
 
 cp -rf  build/baserom/images/my_product/etc/sys_resolution_switch_config.xml build/portrom/images/my_product/etc/sys_resolution_switch_config.xml
+if [[ -f build/baserom/images/my_product/etc/oplus_vrr_config.json ]]; then
+    cp -rf build/baserom/images/my_product/etc/oplus_vrr_config.json build/portrom/images/my_product/etc/oplus_vrr_config.json
+fi
 
 cp -rf build/baserom/images/my_product/etc/permissions/com.oplus.sensor_config.xml build/portrom/images/my_product/etc/permissions/
 # add_feature "com.android.systemui.support_media_show" build/portrom/images/my_product/etc/extension/com.oplus.app-features.xml
@@ -2171,6 +2177,13 @@ fi
 # older vendor base so low brightness levels write directly to backlight sysfs.
 if ! _port::patch_apollo_backlight_xml; then
     error "Apollo 背光映射修复失败" "Apollo backlight XML patch failed"
+    exit 1
+fi
+
+# Unlock ADFR 2.0 hardware Auto Mode (10/5/1 Hz) on Android 16+ SurfaceFlinger
+# and disable the 60/30 Hz idle-hint fallback when baserom uses ADFR v2.
+if ! _port::patch_adfr_vrr_compat; then
+    error "ADFR VRR 兼容修复失败" "ADFR VRR compatibility patch failed"
     exit 1
 fi
 

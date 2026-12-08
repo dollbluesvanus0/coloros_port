@@ -4528,6 +4528,162 @@ PY
         "Checked/normalized Apollo backlight PCC tables to prevent low-brightness unlock black screen"
 }
 
+_port::patch_adfr_vrr_compat() {
+    local root="${work_dir:-.}"
+    local image_root="${root}/build/portrom/images"
+    local base_prop="${root}/build/baserom/images/my_product/build.prop"
+    local port_prop="${image_root}/my_product/build.prop"
+    local bruce_prop="${image_root}/my_product/etc/bruce/build.prop"
+    local port_ver="${port_android_version:-}"
+    local base_ver="${base_android_version:-}"
+    port_ver="${port_ver%%.*}"
+    base_ver="${base_ver%%.*}"
+
+    [[ "${PORT_DISABLE_ADFR_VRR_FIX:-false}" == "true" ]] && return 0
+    [[ "${port_ver}" =~ ^[0-9]+$ ]] && (( port_ver >= 16 )) || return 0
+    if [[ "${base_ver}" =~ ^[0-9]+$ ]] && (( base_ver >= port_ver )); then
+        return 0
+    fi
+
+    # Only apply ADFR 2.0 auto-mode unlock when the target device uses ADFR v2.
+    local is_adfr2=0
+    local prop_candidate=""
+    for prop_candidate in "${port_prop}" "${bruce_prop}" "${base_prop}"; do
+        if [[ -f "${prop_candidate}" ]] && grep -qE '^[[:space:]]*persist\.oplus\.display\.vrr\.adfr=2([[:space:]]|$)' "${prop_candidate}"; then
+            is_adfr2=1
+            break
+        fi
+    done
+    (( is_adfr2 == 1 )) || return 0
+
+    local sf_bin=""
+    for sf_bin in "${image_root}/system/system/bin/surfaceflinger" "${image_root}/system/bin/surfaceflinger"; do
+        [[ -f "${sf_bin}" ]] && break
+        sf_bin=""
+    done
+
+    if [[ -n "${sf_bin}" ]]; then
+        # Android 16/17 SurfaceFlinger zeroes ADFR hardware Auto Mode inside
+        # OPlusRefreshRateSelector::setAutoMode when persist.oplus.display.vrr.adfr == 2.
+        # NOP that conditional zeroing while keeping ADFR_SECOND_VERSION=true for Java/HWC.
+        python3 - "${sf_bin}" <<'PY'
+import os
+import shutil
+import struct
+import sys
+import tempfile
+
+sf_path = sys.argv[1]
+with open(sf_path, "rb") as fh:
+    raw = fh.read()
+
+if len(raw) < 64 or raw[:4] != b"\x7fELF" or raw[4] != 2 or raw[5] != 1:
+    sys.exit(0)
+e_machine = struct.unpack_from("<H", raw, 18)[0]
+if e_machine != 0xB7:  # EM_AARCH64
+    sys.exit(0)
+
+e_phoff, e_shoff = struct.unpack_from("<QQ", raw, 32)
+e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHHHH", raw, 54)
+
+scan_ranges = []
+if e_shoff and e_shentsize >= 40 and e_shoff + e_shnum * e_shentsize <= len(raw) and e_shstrndx < e_shnum:
+    shdrs = [struct.unpack_from("<IIQQQQ", raw, e_shoff + i * e_shentsize) for i in range(e_shnum)]
+    str_off = shdrs[e_shstrndx][4]
+    for sh_name, _sh_type, _sh_flags, _sh_addr, sh_offset, sh_size in shdrs:
+        end = raw.find(b"\x00", str_off + sh_name)
+        if end != -1 and raw[str_off + sh_name:end] == b".text":
+            if sh_offset + sh_size <= len(raw):
+                scan_ranges.append((sh_offset, sh_size))
+            break
+
+if not scan_ranges and e_phoff and e_phentsize >= 56 and e_phoff + e_phnum * e_phentsize <= len(raw):
+    for i in range(e_phnum):
+        p_type, p_flags, p_offset, _p_vaddr, _p_paddr, p_filesz = struct.unpack_from("<IIQQQQ", raw, e_phoff + i * e_phentsize)
+        if p_type == 1 and (p_flags & 1) and p_offset + p_filesz <= len(raw):
+            scan_ranges.append((p_offset, p_filesz))
+
+NOP = 0xD503201F
+patch_offsets = []
+already_patched = 0
+
+for seg_off, seg_size in scan_ranges:
+    for rel in range(0, max(0, seg_size - 16), 4):
+        off = seg_off + rel
+        w0, w1, w2, w3 = struct.unpack_from("<IIII", raw, off)
+        if (w0 & 0xFC000000) != 0x94000000:
+            continue
+        if (w1 & 0xFFFFFFE0) != 0xB9403000:
+            continue
+        reg = w1 & 0x1F
+        if w2 != (0x7100081F | (reg << 5)):
+            continue
+
+        is_csel = ((w3 & 0xFFE0FFE0) == 0x1A8003E0) and ((w3 & 0x1F) == ((w3 >> 16) & 0x1F)) and ((w3 & 0x1F) != 31)
+        is_nop = (w3 == NOP)
+        if not (is_csel or is_nop):
+            continue
+
+        has_adfr_pack = False
+        limit = min(48, (seg_off + seg_size - off) // 4)
+        for k in range(4, limit):
+            wk = struct.unpack_from("<I", raw, off + k * 4)[0]
+            if (wk & 0xFFE00000) == 0x52A00000 and ((wk >> 5) & 0xFFFF) in (0x5CC0, 0x5CC1):
+                has_adfr_pack = True
+                break
+        if not has_adfr_pack:
+            continue
+
+        if is_csel:
+            patch_offsets.append(off + 12)
+        else:
+            already_patched += 1
+
+if len(patch_offsets) == 1:
+    buf = bytearray(raw)
+    struct.pack_into("<I", buf, patch_offsets[0], NOP)
+    parent = os.path.dirname(sf_path) or "."
+    fd, tmp_path = tempfile.mkstemp(prefix=".sf_adfr.", suffix=".tmp", dir=parent)
+    try:
+        with os.fdopen(fd, "wb") as out_fh:
+            out_fh.write(buf)
+        shutil.copymode(sf_path, tmp_path)
+        os.replace(tmp_path, sf_path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+        raise
+    print(f"PATCHED:{patch_offsets[0]:#x}")
+elif len(patch_offsets) == 0 and already_patched == 1:
+    print("ALREADY_PATCHED")
+elif len(patch_offsets) > 1:
+    print(f"AMBIGUOUS:{len(patch_offsets)}", file=sys.stderr)
+    sys.exit(2)
+PY
+        local rc=$?
+        if [[ ${rc} -ne 0 ]]; then
+            error "修补 SurfaceFlinger ADFR Auto Mode 失败" \
+                "Failed to patch SurfaceFlinger ADFR Auto Mode guard"
+            return "${rc}"
+        fi
+    fi
+
+    # Disable Android 17 OTI-ADFR idle hint fallback (60/30 Hz SW mode) so hardware
+    # ADFR Auto Mode can step down cleanly to 10/5/1 Hz while idle.
+    if [[ -f "${bruce_prop}" ]]; then
+        add_prop_v2 "persist.oplus.display.vrr.adfr.enable.idle.hint" "0" || return 1
+    elif [[ -f "${port_prop}" ]]; then
+        if grep -q '^persist\.oplus\.display\.vrr\.adfr\.enable\.idle\.hint=' "${port_prop}"; then
+            sed -i 's|^persist\.oplus\.display\.vrr\.adfr\.enable\.idle\.hint=.*|persist.oplus.display.vrr.adfr.enable.idle.hint=0|' "${port_prop}"
+        else
+            printf 'persist.oplus.display.vrr.adfr.enable.idle.hint=0\n' >> "${port_prop}"
+        fi
+    fi
+
+    green "已应用 ADFR 2.0 VRR 1Hz 自适应刷新率兼容修复" \
+        "Applied ADFR 2.0 VRR 1Hz auto-mode compatibility fix"
+}
+
 _port::register_system_ext_entry() {
     local image_root="$1"
     local rel_path="$2"
@@ -6074,14 +6230,32 @@ _port::patch_apk_Battery() {
     [[ -n "${PORT_FRAMEWORK_RES:-}" && -f "${PORT_FRAMEWORK_RES}" ]] && fw_args=(-framework "${PORT_FRAMEWORK_RES}")
     apk_decode "${targetBattery}" "${tmp_sub}/Battery" --artifact Battery.apk "${fw_args[@]}" || return 1
     local battery_apk_method
+    local battery_patched=0
     battery_apk_method=$(find "${tmp_sub}/Battery" -type f -name '*.smali' -exec grep -l 'getUIsohValue' {} \; -print -quit)
     if [[ -n "${battery_apk_method}" ]]; then
         run_patchmethod_v2 -d "${tmp_sub}/Battery/" -k getUIsohValue -m devices/common/patch_battery_soh.txt || return 1
-        apk_build "${tmp_sub}/Battery" "${cache_file}" --artifact Battery.apk "${fw_args[@]}" || return 1
-        _port::install_patched_artifact copy "${cache_file}" "${targetBattery}" || return 1
+        battery_patched=1
     else
         yellow "Battery.apk 未包含 getUIsohValue，跳过应用层 SOH patch" \
             "Battery.apk has no getUIsohValue; skipping app-level SOH patch"
+    fi
+
+    local cooling_script="${work_dir:-.}/bin/patch_battery_cooling_tile.py"
+    if [[ ! -f "${cooling_script}" ]]; then
+        cooling_script="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/bin/patch_battery_cooling_tile.py"
+    fi
+    if [[ -f "${cooling_script}" ]]; then
+        local cooling_patch_out=""
+        cooling_patch_out="$(python3 "${cooling_script}" "${tmp_sub}/Battery")" || return 1
+        if [[ -n "${cooling_patch_out}" ]]; then
+            printf '%s\n' "${cooling_patch_out}"
+            battery_patched=1
+        fi
+    fi
+
+    if (( battery_patched == 1 )); then
+        apk_build "${tmp_sub}/Battery" "${cache_file}" --artifact Battery.apk "${fw_args[@]}" || return 1
+        _port::install_patched_artifact copy "${cache_file}" "${targetBattery}" || return 1
     fi
 }
 

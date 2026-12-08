@@ -1969,6 +1969,97 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
         self.assertIn('--silence-battery-log', functions_text)
         self.assertIn('run_patch_cos17_battery_log', functions_text)
 
+    def test_patch_adfr_vrr_compat_unlocks_auto_mode_and_stages_vrr_config(self):
+        import struct
+
+        port_text = PORT_SH.read_text(encoding='utf-8')
+        self.assertIn('oplus_vrr_config.json', port_text)
+        self.assertIn('oplus.product.display_features.xml', port_text)
+        self.assertIn('_port::patch_adfr_vrr_compat', port_text)
+
+        def build_synthetic_sf_elf() -> bytes:
+            text_off = 0x1000
+            insns = [
+                0x97F6D5C8,  # bl OPlusAdfrUtil::getInstance
+                0xB9403008,  # ldr w8, [x0, #0x30]
+                0x7100091F,  # cmp w8, #2
+                0x1A9703F7,  # csel w23, wzr, w23, eq
+                0x35000278,  # cbnz w24, ...
+                0x52AB9809,  # mov w9, #0x5cc00000
+                0x52AB982A,  # mov w10, #0x5cc10000
+                0xD65F03C0,  # ret
+            ]
+            code = b''.join(struct.pack('<I', w) for w in insns)
+            shstrtab = b'\x00.text\x00.shstrtab\x00'
+            shstr_off = text_off + len(code)
+            shdr_off = (shstr_off + len(shstrtab) + 7) & ~7
+
+            ehdr = bytearray(64)
+            ehdr[0:4] = b'\x7fELF'
+            ehdr[4] = 2  # ELFCLASS64
+            ehdr[5] = 1  # ELFDATA2LSB
+            ehdr[6] = 1  # EV_CURRENT
+            struct.pack_into('<HHI', ehdr, 16, 3, 0xB7, 1)  # ET_DYN, EM_AARCH64
+            struct.pack_into('<Q', ehdr, 40, shdr_off)
+            struct.pack_into('<HHHHHH', ehdr, 52, 64, 56, 0, 64, 3, 2)
+
+            sh_null = b'\x00' * 64
+            sh_text = struct.pack('<IIQQQQIIQQ', 1, 1, 6, text_off, text_off, len(code), 0, 0, 4, 0)
+            sh_str = struct.pack('<IIQQQQIIQQ', 7, 3, 0, 0, shstr_off, len(shstrtab), 0, 0, 1, 0)
+
+            blob = bytearray(shdr_off + 3 * 64)
+            blob[0:64] = ehdr
+            blob[text_off:text_off + len(code)] = code
+            blob[shstr_off:shstr_off + len(shstrtab)] = shstrtab
+            blob[shdr_off:shdr_off + 3 * 64] = sh_null + sh_text + sh_str
+            return bytes(blob)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            port_my = root / 'build' / 'portrom' / 'images' / 'my_product'
+            base_my = root / 'build' / 'baserom' / 'images' / 'my_product'
+            sf_path = root / 'build' / 'portrom' / 'images' / 'system' / 'system' / 'bin' / 'surfaceflinger'
+            port_my.mkdir(parents=True, exist_ok=True)
+            base_my.mkdir(parents=True, exist_ok=True)
+            sf_path.parent.mkdir(parents=True, exist_ok=True)
+
+            (base_my / 'build.prop').write_text('persist.oplus.display.vrr.adfr=2\n', encoding='utf-8')
+            (port_my / 'build.prop').write_text('persist.oplus.display.vrr.adfr=2\n', encoding='utf-8')
+            orig_elf = build_synthetic_sf_elf()
+            sf_path.write_bytes(orig_elf)
+
+            # Same-version port (17 -> 17) must be a no-op.
+            res_skip = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                work_dir="{root.as_posix()}"
+                base_android_version=17
+                port_android_version=17
+                _port::patch_adfr_vrr_compat || exit 2
+                '''
+            )
+            self.assertEqual(res_skip.returncode, 0, res_skip.stdout + res_skip.stderr)
+            self.assertEqual(sf_path.read_bytes(), orig_elf)
+            self.assertNotIn('enable.idle.hint', (port_my / 'build.prop').read_text(encoding='utf-8'))
+
+            # Cross-version (15 -> 17) on ADFR v2 must NOP the csel guard and set idle.hint=0 idempotently.
+            res_patch = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                work_dir="{root.as_posix()}"
+                base_android_version=15
+                port_android_version=17
+                _port::patch_adfr_vrr_compat || exit 2
+                _port::patch_adfr_vrr_compat || exit 3
+                '''
+            )
+            self.assertEqual(res_patch.returncode, 0, res_patch.stdout + res_patch.stderr)
+            patched_elf = sf_path.read_bytes()
+            self.assertEqual(len(patched_elf), len(orig_elf))
+            self.assertEqual(struct.unpack_from('<I', patched_elf, 0x100C)[0], 0xD503201F)
+            self.assertIn('persist.oplus.display.vrr.adfr.enable.idle.hint=0', (port_my / 'build.prop').read_text(encoding='utf-8'))
+            self.assertIn('ALREADY_PATCHED', res_patch.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()
