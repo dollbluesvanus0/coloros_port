@@ -185,6 +185,38 @@ class DownloaderTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), b'original')
         self.assertFalse(Path(str(self.path) + '.part').exists())
 
+    def test_works_without_tqdm_installed(self):
+        import builtins
+        import hashlib
+        import importlib
+
+        real_import = builtins.__import__
+
+        def block_tqdm(name, *args, **kwargs):
+            if name == 'tqdm' or name.startswith('tqdm.'):
+                raise ModuleNotFoundError("No module named 'tqdm'")
+            return real_import(name, *args, **kwargs)
+
+        saved_tqdm = {k: v for k, v in sys.modules.items() if k == 'tqdm' or k.startswith('tqdm.')}
+        saved_mod = sys.modules.get('oplus_ota_downloader')
+        try:
+            for k in list(saved_tqdm):
+                sys.modules.pop(k, None)
+            sys.modules.pop('oplus_ota_downloader', None)
+            with patch.object(builtins, '__import__', side_effect=block_tqdm):
+                mod = importlib.import_module('oplus_ota_downloader')
+            dl = mod.OtaDownloader(output_dir=self.tmp.name, retries=0)
+            self.addCleanup(dl.session.close)
+            probe = mod.ProbeResult('https://example.com/rom.zip', '', 'rom.zip', 3, md5=hashlib.md5(b'abc').hexdigest())
+            dl.resolve_url = Mock(return_value=probe)
+            with patch.object(dl.session, 'get', return_value=response(headers={'Content-Length': '3'})):
+                self.assertTrue(dl.download(probe.url))
+            self.assertEqual(self.path.read_bytes(), b'abc')
+        finally:
+            sys.modules.update(saved_tqdm)
+            if saved_mod is not None:
+                sys.modules['oplus_ota_downloader'] = saved_mod
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -46,6 +46,11 @@ on:
         description: Optional HTTPS URL to TEESimulator payload.zip
         required: false
         type: string
+      kernel_release_tag:
+        description: Optional release tag in dollbluesvanus0/android_kernel_common_oneplus_sm8450 to sync AnyKernel3 + susfs4ksu (e.g. latest or build-..., or local to force local devices/RE547F/ zip)
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -231,6 +236,7 @@ jobs:
           PORT_OTA_PRE_DEVICE: ${{ inputs.ota_pre_device }}
           PORT_ENABLE_PI_PRESET: ${{ inputs.enable_play_integrity_preset }}
           PORT_TEESIM_PAYLOAD_URL: ${{ inputs.teesim_payload_url }}
+          PORT_KERNEL_RELEASE_TAG: ${{ inputs.kernel_release_tag }}
           PI_KEYBOX_XML_B64: ${{ secrets.PI_KEYBOX_XML_B64 }}
         run: |
           set -euo pipefail

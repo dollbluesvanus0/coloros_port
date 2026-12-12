@@ -64,8 +64,13 @@ custom_dtbo=
 custom_recovery=
 # Кастомный vendor_boot.img / Custom vendor_boot.img (PORT_CUSTOM_VENDOR_BOOT overrides)
 custom_vendor_boot=
-# Переопределение pre-device в OTA metadata (например RED8ACL1 или ferrarri; PORT_OTA_PRE_DEVICE переопределяет)
+# Переопределение pre-device в OTA metadata (по умолчанию RED8ACL1 для Realme GT 2 Pro; PORT_OTA_PRE_DEVICE переопределяет)
 ota_pre_device=RED8ACL1
+
+# GitHub Release tag for synchronized kernel AnyKernel3 ZIP + susfs4ksu module from susfs_module_repo.
+# Use "latest" for latest release, a specific tag (e.g. v5.10.274-20261208), or "local" for offline local zips only.
+# PORT_KERNEL_RELEASE_TAG overrides this setting.
+kernel_release_tag=latest
 
 # KernelSU GitHub 仓库配置 (可选)
 # KernelSU GitHub repository configuration (optional)
@@ -74,6 +79,8 @@ ota_pre_device=RED8ACL1
 # Pinned KernelSU Manager GitHub Actions run ID (tiann/KernelSU@2a60b28, v3.3.1-55-g2a60b289 / 32735).
 # Set to "latest" to download the latest GitHub release instead.
 ksu_manager_run_id=44884831714
+# Optional SHA-256 checksum for KernelSU Manager APK verification (PORT_KSU_MANAGER_SHA256 overrides)
+ksu_manager_sha256=
 
 # 预装应用 (Via 浏览器、Google Play 商店、KernelSU 管理器、Gboard 键盘替代 SogouInput)
 # Preinstalled apps (Via Browser, Google Play Store, KernelSU Manager, Gboard replacing SogouInput)

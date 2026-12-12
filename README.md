@@ -1,6 +1,6 @@
 <div align="center">
 
-# ColorOS 移植项目
+# ColorOS 移植项目（Realme GT 2 Pro）
 
 简体中文&nbsp;&nbsp;|&nbsp;&nbsp;[English](/README_en-US.md)
 
@@ -8,39 +8,52 @@
 
 ## 项目简介
 
-用于将 ColorOS / OxygenOS 移植到部分一加和 OPPO 设备的自动化工具。仓库覆盖 Android 14–17 代际，但支持情况按分支、机型和底包组合而异；这不代表每个组合都已验证。开始前请确认当前分支、设备代号和 ROM 版本。
+专为 **Realme GT 2 Pro** 维护的 ColorOS / OxygenOS（Android 14–17）自动化移植工具。本仓库与配套的 GKI 5.10 LTS 内核仓库 [`dollbluesvanus0/android_kernel_common_oneplus_sm8450`](https://github.com/dollbluesvanus0/android_kernel_common_oneplus_sm8450) 协同使用。
 
 ## 目标机型
 
-- 一加 8 系列：OnePlus 8、8 Pro、8T、9R
-- 一加 9 系列：OnePlus 9、9 Pro、9RT
-- OPPO Find X3、Find X3 Pro
+本分支仅面向 **Realme GT 2 Pro**：
 
-机型列表表示项目目标范围，不等同于每个分支的完整测试矩阵。
+- **型号 / 代号**：`RMX3300`（国行）、`RMX3301`（国际版）、`RE547F`、`RED8ACL1`（`ferrarri`，SM8450）
+- **配套内核**：[`dollbluesvanus0/android_kernel_common_oneplus_sm8450`](https://github.com/dollbluesvanus0/android_kernel_common_oneplus_sm8450)（GKI 5.10 LTS，集成 KernelSU + SUSFS）
 
-## 历史测试记录
+## 主要特性
 
-以下版本来自旧版项目说明，仅作历史参考，不保证适用于当前分支或所有机型：
-
-- 底包：OnePlus 8T（ColorOS 14.0.0.600）、OnePlus 8（ColorOS IN2010 13.1.190）、OnePlus 8 Pro（ColorOS IN2020 13.1.0.190）
-- 移植包：OnePlus 12（ColorOS 14.0.0.800）、OnePlus Ace 3V（ColorOS 14.0.1.621）
-
-旧版说明曾报告人脸解锁、屏下指纹、相机、NFC 和自动亮度可用，也记录过 AOD 亮度、语音唤醒、关机充电及有线耳机问题。实际情况可能随机型、分支和 ROM 版本变化；反馈问题时请附上完整的版本信息。
+- **KernelSU + SUSFS + Play Integrity 预设**：自动预置 `susfs4ksu` 与 `PlayIntegrityFork` 模块（CI 中默认通过 `enable_play_integrity_preset` 开启），支持通过 `PI_KEYBOX_XML_B64` / `PORT_PI_KEYBOX_PATH` 注入 `keybox.xml`。
+- **TEESimulator 支持**：可通过 `teesim_payload_url`（`PORT_TEESIM_PAYLOAD_URL`）指定 TEESimulator `payload.zip`。
+- **内核与 SUSFS 版本同步（`kernel_release_tag`）**：通过 `kernel_release_tag`（或 `PORT_KERNEL_RELEASE_TAG`）从 `dollbluesvanus0/android_kernel_common_oneplus_sm8450` 的同一 GitHub Release 同步 AnyKernel3 内核包与匹配的 `susfs4ksu` 模块（支持 `latest`、指定标签如 `build-...`，或 `local` 强制使用本地 `devices/RE547F/` 内核包）。
+- **Rust 原生工具链（`tools-rust`）**：内置 `coloros-tools`（`rom-fs-patcher`、`dex-patcher`、`smali-patcher`、`prop-tool`、`xml-tool`、`rom-ops`、`payload-gen`），显著提升补丁与打包效率。
 
 ## 使用方法
 
-在 WSL、Ubuntu、Deepin 等 Linux 环境中操作：
+在 Ubuntu 或 WSL 等 Linux 环境中操作：
 
 ```shell
 sudo apt update
 sudo apt install git -y
-git clone https://github.com/toraidl/coloros_port.git
+git clone https://github.com/dollbluesvanus0/coloros_port.git
 cd coloros_port
 sudo ./setup.sh
 sudo ./port.sh /path/to/base-rom /path/to/port-rom
 ```
 
 请使用你有权获取的底包和移植包。刷机前备份重要数据，并核对目标设备、分区和刷机方式；操作不当可能导致数据丢失或设备无法启动。请勿在 Issue 中上传完整 ROM、密钥、设备序列号或其他个人数据。
+
+## 本地测试
+
+安装 [requirements.txt](requirements.txt) 中的 Python 依赖并运行单元测试：
+
+```shell
+python3 -m pip install -r requirements.txt
+# 或在 Debian/Ubuntu 上：
+# sudo apt install -y python3-requests python3-tqdm
+
+python3 -m unittest discover -s tests -v
+```
+
+## GitHub Actions
+
+在 **Actions → Port ROM → Run workflow** 中填写底包与移植包 URL，并提前配置 `PIXELDRAIN_API_KEY` Secret。支持 `kernel_release_tag`、`enable_play_integrity_preset`、`teesim_payload_url`、`ota_pre_device`、`pack_method` 等参数；构建完成后将自动上传至 Pixeldrain 并在运行摘要中提供链接。更多说明见 [工作流指南](docs/GITHUB_ACTIONS.md)。
 
 ## 参与维护
 

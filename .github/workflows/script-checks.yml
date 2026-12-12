@@ -6,6 +6,7 @@ on:
       - 'port.sh'
       - 'functions.sh'
       - 'setup.sh'
+      - 'requirements.txt'
       - 'bin/**'
       - 'tests/**'
       - '.github/workflows/**'
@@ -14,6 +15,7 @@ on:
       - 'port.sh'
       - 'functions.sh'
       - 'setup.sh'
+      - 'requirements.txt'
       - 'bin/**'
       - 'tests/**'
       - '.github/workflows/**'
@@ -27,16 +29,24 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install Python test dependencies
+      - name: Install test and lint dependencies
         run: |
           sudo apt-get update
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            python3-requests python3-tqdm
+            python3-requests python3-tqdm shellcheck openjdk-21-jre-headless zip unzip
       - name: Check shell syntax
         run: |
           for script in port.sh functions.sh setup.sh bin/port_performance.sh bin/systemui_color_compat.sh bin/getSuperSize.sh; do
             bash -n "$script"
           done
+      - name: Lint shell scripts with shellcheck
+        run: |
+          shellcheck --severity=error port.sh functions.sh setup.sh bin/port_performance.sh bin/systemui_color_compat.sh bin/getSuperSize.sh
       - name: Run full Python unit test suite
         run: |
           python3 -m unittest discover -s tests -v
+      - name: Run smoke tests
+        run: |
+          python3 tests/smoke_wallpapers_patch.py
+          python3 tests/smoke_cos17_engineer.py
+          python3 tests/smoke_apktool_resources.py

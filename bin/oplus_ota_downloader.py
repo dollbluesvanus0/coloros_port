@@ -21,7 +21,29 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 from urllib3.exceptions import HTTPError as StreamHTTPError
-from tqdm import tqdm
+try:
+    from tqdm import tqdm
+except ImportError:
+    class tqdm:  # type: ignore[no-redef]
+        """Minimal no-op fallback when tqdm is not installed."""
+
+        def __init__(self, iterable=None, *args, **kwargs):
+            self._iterable = iterable
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc_val, exc_tb):
+            return False
+
+        def __iter__(self):
+            return iter(self._iterable) if self._iterable is not None else iter(())
+
+        def update(self, n=1):
+            pass
+
+        def close(self):
+            pass
 
 USER_AGENT = "okhttp/5.3.2"
 OTA_USER_ID = "oplus-ota|16000020"

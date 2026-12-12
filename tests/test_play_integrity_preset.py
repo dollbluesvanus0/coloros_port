@@ -100,8 +100,12 @@ class PlayIntegrityPresetTests(unittest.TestCase):
             pi_rc = port / 'system_ext' / 'etc' / 'init' / 'coloros_port_pi_init.rc'
             self.assertTrue(pi_sh.is_file())
             self.assertTrue(pi_rc.is_file())
-            self.assertIn('/data/adb/.coloros_port_pi_inited', pi_sh.read_text(encoding='utf-8'))
-            self.assertIn('spoofProvider=0', pi_sh.read_text(encoding='utf-8'))
+            pi_sh_text = pi_sh.read_text(encoding='utf-8')
+            self.assertIn('/data/adb/.coloros_port_pi_inited', pi_sh_text)
+            self.assertIn('/data/adb/coloros_port_pi_init.log', pi_sh_text)
+            self.assertIn('failed=0', pi_sh_text)
+            self.assertIn('[ "${failed}" -eq 0 ]', pi_sh_text)
+            self.assertIn('spoofProvider=0', pi_sh_text)
             self.assertIn('on post-fs-data', pi_rc.read_text(encoding='utf-8'))
             self.assertIn('seclabel u:r:su:s0', pi_rc.read_text(encoding='utf-8'))
 
@@ -124,6 +128,109 @@ class PlayIntegrityPresetTests(unittest.TestCase):
             self.assertFalse(mods.exists())
             self.assertFalse(pi_sh.exists())
             self.assertFalse(pi_rc.exists())
+
+    def test_stage_play_integrity_preset_cleans_up_when_zero_modules_staged(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            port = root / 'build' / 'portrom' / 'images'
+            (port / 'system_ext' / 'etc').mkdir(parents=True, exist_ok=True)
+            cfg = port / 'config'
+            cfg.mkdir(parents=True, exist_ok=True)
+            (cfg / 'system_ext_file_contexts').write_text('', encoding='utf-8')
+            (cfg / 'system_ext_fs_config').write_text('', encoding='utf-8')
+
+            res = _run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                cd "{root.as_posix()}" || exit 1
+                work_dir="{root.as_posix()}"
+                _port::resolve_ksu_module_zip() {{ return 1; }}
+                PORT_ENABLE_PI_PRESET=true PORT_PI_STRICT=false _port::stage_play_integrity_preset "build/portrom/images" || exit 2
+                '''
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertFalse((port / 'system_ext' / 'etc' / 'ksu_preset' / 'modules').exists())
+            self.assertFalse((port / 'system_ext' / 'bin' / 'coloros_port_pi_init.sh').exists())
+            self.assertFalse((port / 'system_ext' / 'etc' / 'init' / 'coloros_port_pi_init.rc').exists())
+            self.assertEqual((cfg / 'system_ext_file_contexts').read_text(encoding='utf-8'), '')
+            self.assertEqual((cfg / 'system_ext_fs_config').read_text(encoding='utf-8'), '')
+
+    def test_stage_play_integrity_preset_uses_kernel_release_tag_for_susfs_only(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            port = root / 'build' / 'portrom' / 'images'
+            (port / 'system_ext' / 'etc').mkdir(parents=True, exist_ok=True)
+            cfg = port / 'config'
+            cfg.mkdir(parents=True, exist_ok=True)
+            (cfg / 'system_ext_file_contexts').write_text('', encoding='utf-8')
+            (cfg / 'system_ext_fs_config').write_text('', encoding='utf-8')
+
+            susfs_zip = root / 'ksu_module_susfs.zip'
+            _make_module_zip(susfs_zip, {'module.prop': 'id=susfs4ksu\n'})
+            pif_zip = root / 'PlayIntegrityFork.zip'
+            _make_module_zip(pif_zip, {'module.prop': 'id=PlayIntegrityFork\n', 'custom.pif.prop': 'spoofProvider=1\n'})
+
+            res = _run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                cd "{root.as_posix()}" || exit 1
+                work_dir="{root.as_posix()}"
+                curl() {{
+                    local out="" url="" expect_out="" after_dash=false arg
+                    for arg in "$@"; do
+                        if [[ "$after_dash" == true ]]; then
+                            url="$arg"
+                            continue
+                        fi
+                        if [[ "$arg" == "--" ]]; then
+                            after_dash=true
+                            continue
+                        fi
+                        if [[ -n "$expect_out" ]]; then
+                            out="$arg"
+                            expect_out=""
+                        elif [[ "$arg" == "-o" ]]; then
+                            expect_out=1
+                        fi
+                    done
+                    printf '%s\n' "$url" >> "{(root / 'urls.log').as_posix()}"
+                    case "$url" in
+                        "https://api.github.com/repos/dollbluesvanus0/android_kernel_common_oneplus_sm8450/releases/tags/v5.10.274-sync")
+                            printf '{{"assets":[{{"browser_download_url":"https://github.com/dollbluesvanus0/android_kernel_common_oneplus_sm8450/releases/download/v5.10.274-sync/ksu_module_susfs.zip"}}]}}\n' > "$out"
+                            return 0
+                            ;;
+                        "https://github.com/dollbluesvanus0/android_kernel_common_oneplus_sm8450/releases/download/v5.10.274-sync/ksu_module_susfs.zip")
+                            cp -f "{susfs_zip.as_posix()}" "$out"
+                            return 0
+                            ;;
+                        "https://api.github.com/repos/osm0sis/PlayIntegrityFork/releases/latest")
+                            printf '{{"assets":[{{"browser_download_url":"https://github.com/osm0sis/PlayIntegrityFork/releases/download/v12/PlayIntegrityFork_v12.zip"}}]}}\n' > "$out"
+                            return 0
+                            ;;
+                        "https://github.com/osm0sis/PlayIntegrityFork/releases/download/v12/PlayIntegrityFork_v12.zip")
+                            cp -f "{pif_zip.as_posix()}" "$out"
+                            return 0
+                            ;;
+                    esac
+                    return 22
+                }}
+                PORT_ENABLE_PI_PRESET=true PORT_KERNEL_RELEASE_TAG="v5.10.274-sync" \
+                    _port::stage_play_integrity_preset "build/portrom/images" || exit 2
+                '''
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            urls = (root / 'urls.log').read_text(encoding='utf-8').splitlines()
+            self.assertIn(
+                'https://api.github.com/repos/dollbluesvanus0/android_kernel_common_oneplus_sm8450/releases/tags/v5.10.274-sync',
+                urls,
+            )
+            self.assertIn(
+                'https://api.github.com/repos/osm0sis/PlayIntegrityFork/releases/latest',
+                urls,
+            )
+            self.assertTrue((root / 'assets' / 'preinstall' / 'ksu_module_susfs-v5.10.274-sync.zip').is_file())
+            self.assertTrue((port / 'system_ext' / 'etc' / 'ksu_preset' / 'modules' / 'susfs4ksu' / 'module.prop').is_file())
+            self.assertTrue((port / 'system_ext' / 'etc' / 'ksu_preset' / 'modules' / 'PlayIntegrityFork' / 'module.prop').is_file())
 
     def test_stage_patch_teesim_seeds_keybox_and_runtime_dir(self):
         with tempfile.TemporaryDirectory() as td:

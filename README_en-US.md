@@ -1,6 +1,6 @@
 <div align="center">
 
-# ColorOS Porting Project
+# ColorOS Porting Project (Realme GT 2 Pro)
 
 [简体中文](/README.md)&nbsp;&nbsp;|&nbsp;&nbsp;English
 
@@ -8,33 +8,31 @@
 
 ## About
 
-Automation tools for porting ColorOS / OxygenOS to selected OnePlus and OPPO devices. The repository covers Android 14–17 generations across branches. Compatibility depends on the branch, device, and source ROM combination; this does not mean every combination has been tested. Check the branch, device codename, and ROM builds before starting.
+Automation tools for porting ColorOS / OxygenOS ROMs (Android 14–17) specifically to **Realme GT 2 Pro**. This fork is maintained alongside the paired GKI 5.10 LTS kernel repository [`dollbluesvanus0/android_kernel_common_oneplus_sm8450`](https://github.com/dollbluesvanus0/android_kernel_common_oneplus_sm8450).
 
-## Target devices
+## Target device
 
-- OnePlus 8 series: OnePlus 8, 8 Pro, 8T, and 9R
-- OnePlus 9 series: OnePlus 9, 9 Pro, and 9RT
-- OPPO Find X3 and Find X3 Pro
+This repository is dedicated exclusively to **Realme GT 2 Pro**:
 
-This is the project's target device list, not a complete test matrix for every branch.
+- **Models / Codenames**: `RMX3300` (CN), `RMX3301` (Global), `RE547F`, `RED8ACL1` (`ferrarri`, SM8450)
+- **Paired kernel**: [`dollbluesvanus0/android_kernel_common_oneplus_sm8450`](https://github.com/dollbluesvanus0/android_kernel_common_oneplus_sm8450) (GKI 5.10 LTS with KernelSU + SUSFS)
 
-## Historical test notes
+## Key features
 
-The versions below are retained from earlier project documentation as historical references. They are not guarantees for the current branch or every device:
-
-- Base ROMs: OnePlus 8T (ColorOS 14.0.0.600), OnePlus 8 (ColorOS IN2010 13.1.190), and OnePlus 8 Pro (ColorOS IN2020 13.1.0.190)
-- Port ROMs: OnePlus 12 (ColorOS 14.0.0.800) and OnePlus Ace 3V (ColorOS 14.0.1.621)
-
-Earlier documentation reported working face unlock, under-display fingerprint, camera, NFC, and automatic brightness. It also listed issues with AOD brightness, voice wake-up, power-off charging, and wired headphones. Behavior can vary with the device, branch, and ROM build. Include exact version details when reporting an issue.
+- **KernelSU + SUSFS + Play Integrity preset**: Automatically stages `susfs4ksu` and `PlayIntegrityFork` KernelSU modules (enabled by default in CI via `enable_play_integrity_preset`), with optional `keybox.xml` provisioning (`PI_KEYBOX_XML_B64` / `PORT_PI_KEYBOX_PATH`).
+- **TEESimulator support**: Optional `teesim_payload_url` (`PORT_TEESIM_PAYLOAD_URL`) workflow input and environment variable for staging TEESimulator payloads.
+- **Synchronized kernel & SUSFS releases (`kernel_release_tag`)**: Set `kernel_release_tag` (or `PORT_KERNEL_RELEASE_TAG`) to sync both the AnyKernel3 kernel ZIP and matching `susfs4ksu` module from the same GitHub Release in `dollbluesvanus0/android_kernel_common_oneplus_sm8450` (use `latest`, a specific tag such as `build-...`, or `local` to force the local `devices/RE547F/` AnyKernel3 ZIP).
+- **Native Rust toolchain (`tools-rust`)**: Builds `coloros-tools` (`rom-fs-patcher`, `dex-patcher`, `smali-patcher`, `prop-tool`, `xml-tool`, `rom-ops`, `payload-gen`) for faster and more reliable ROM patching and payload generation.
+- **OTA and Fastboot packaging**: Supports recovery OTA (`payload.bin`) and fastboot package outputs with configurable `ota_pre_device` (defaults to `RED8ACL1` for Realme GT 2 Pro).
 
 ## Usage
 
-Run the tools in a Linux environment such as WSL, Ubuntu, or Deepin:
+Run the tools in a Linux environment such as Ubuntu or WSL:
 
 ```shell
 sudo apt update
 sudo apt install git -y
-git clone https://github.com/toraidl/coloros_port.git
+git clone https://github.com/dollbluesvanus0/coloros_port.git
 cd coloros_port
 sudo ./setup.sh
 sudo ./port.sh /path/to/base-rom /path/to/port-rom
@@ -47,10 +45,40 @@ resource limits, and packing logs.
 
 Use base and port packages that you are authorized to obtain. Back up important data and verify the target device, partition layout, and flashing method first; mistakes can cause data loss or leave a device unable to boot. Do not upload full ROM packages, keys, device serial numbers, or other personal data in an issue.
 
+## Local test setup
+
+Install the Python dependencies listed in [requirements.txt](requirements.txt) and run the unit test suite:
+
+```shell
+python3 -m pip install -r requirements.txt
+# Or on Debian/Ubuntu:
+# sudo apt install -y python3-requests python3-tqdm
+
+python3 -m unittest discover -s tests -v
+```
+
+To run the APK/resource smoke tests locally as well (requires Java 21):
+
+```shell
+python3 tests/smoke_wallpapers_patch.py
+python3 tests/smoke_cos17_engineer.py
+python3 tests/smoke_apktool_resources.py
+```
+
 ## GitHub Actions
 
-Use **Actions → Port ROM → Run workflow** to provide direct HTTPS URLs of full
-base and donor ROM ZIPs. Set the `PIXELDRAIN_API_KEY` Actions secret first.
+Use **Actions → Port ROM → Run workflow** to provide direct HTTPS URLs (or supported device queries) for base and donor ROM ZIPs. Set the `PIXELDRAIN_API_KEY` Actions secret first.
+
+Key workflow inputs:
+
+- `base_rom_url` / `port_rom_url`: Base and donor ROM URLs or device codes.
+- `second_port_rom_url` / `port_parts`: Optional second donor ROM and comma-separated partition list.
+- `pack_method`: `ota` (default) or `fastboot`.
+- `ota_pre_device`: Optional OTA `pre-device` override (e.g. `rmx3301` or `RED8ACL1`).
+- `enable_play_integrity_preset`: Stage `susfs4ksu` + `PlayIntegrityFork` preset (default: `true`).
+- `teesim_payload_url`: Optional HTTPS URL to a TEESimulator `payload.zip`.
+- `kernel_release_tag`: Optional release tag in `dollbluesvanus0/android_kernel_common_oneplus_sm8450` to sync AnyKernel3 + `susfs4ksu` (`latest`, `build-...`, or `local`).
+
 Completed packages are uploaded to Pixeldrain, with links in the run summary;
 GitHub artifact uploads are disabled. See the [workflow guide](docs/GITHUB_ACTIONS.md) (Russian) for
 runner requirements, optional second donor inputs, and limitations.

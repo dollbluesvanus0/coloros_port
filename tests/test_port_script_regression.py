@@ -1927,6 +1927,191 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
             self.assertFalse(staged_xml.exists())
 
+    def test_kernel_release_tag_sync_and_local_fallback(self):
+        config_text = PORT_CONFIG.read_text(encoding='utf-8')
+        port_text = PORT_SH.read_text(encoding='utf-8')
+        self.assertIn('kernel_release_tag=latest', config_text)
+        self.assertIn('PORT_KERNEL_RELEASE_TAG', port_text)
+        self.assertIn('ksu_manager_sha256=', config_text)
+        self.assertIn('PORT_KSU_MANAGER_SHA256', port_text)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            device_dir = root / 'devices' / 'RE547F'
+            device_dir.mkdir(parents=True, exist_ok=True)
+
+            local_ak = device_dir / 'AnyKernel3-RealmeGT2Pro-KSU-SUSFS-local.zip'
+            with zipfile.ZipFile(local_ak, 'w') as zf:
+                zf.writestr('anykernel.sh', '# AnyKernel3')
+                zf.writestr('Image', b'local-kernel-image')
+
+            remote_ak = root / 'remote_ak.zip'
+            with zipfile.ZipFile(remote_ak, 'w') as zf:
+                zf.writestr('anykernel.sh', '# AnyKernel3')
+                zf.writestr('Image', b'release-kernel-image')
+                zf.writestr('dtbo.img', b'release-dtbo-image')
+
+            # 1. Explicit PORT_KERNEL_RELEASE_TAG fetches from releases/tags/<tag> and takes precedence
+            res_tag = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                work_dir="{root.as_posix()}"
+                base_product_device="RE547F"
+                enable_ksu="false"
+                PORT_CUSTOM_KERNEL=""
+                PORT_CUSTOM_DTBO=""
+                PORT_KERNEL_RELEASE_TAG="v5.10.274-sync"
+                patch_kernel() {{
+                    cp -f -- "$1" "${{work_dir}}/devices/${{base_product_device}}/$3"
+                }}
+                curl() {{
+                    local out="" url="" expect_out="" after_dash=false arg
+                    for arg in "$@"; do
+                        if [[ "$after_dash" == true ]]; then
+                            url="$arg"
+                            continue
+                        fi
+                        if [[ "$arg" == "--" ]]; then
+                            after_dash=true
+                            continue
+                        fi
+                        if [[ -n "$expect_out" ]]; then
+                            out="$arg"
+                            expect_out=""
+                        elif [[ "$arg" == "-o" ]]; then
+                            expect_out=1
+                        fi
+                    done
+                    case "$url" in
+                        "https://api.github.com/repos/dollbluesvanus0/android_kernel_common_oneplus_sm8450/releases/tags/v5.10.274-sync")
+                            printf '{{"assets":[{{"browser_download_url":"https://github.com/dollbluesvanus0/android_kernel_common_oneplus_sm8450/releases/download/v5.10.274-sync/AnyKernel3-RealmeGT2Pro-KSU-SUSFS-5.10.274-sync.zip"}}]}}\n' > "$out"
+                            return 0
+                            ;;
+                        "https://github.com/dollbluesvanus0/android_kernel_common_oneplus_sm8450/releases/download/v5.10.274-sync/AnyKernel3-RealmeGT2Pro-KSU-SUSFS-5.10.274-sync.zip")
+                            cp -f "{remote_ak.as_posix()}" "$out"
+                            return 0
+                            ;;
+                    esac
+                    return 22
+                }}
+                _port::stage_custom_kernel || exit 2
+                '''
+            )
+            self.assertEqual(res_tag.returncode, 0, res_tag.stdout + res_tag.stderr)
+            self.assertEqual((device_dir / 'boot_custom.img').read_bytes(), b'release-kernel-image')
+            self.assertEqual((device_dir / 'dtbo_custom.img').read_bytes(), b'release-dtbo-image')
+            self.assertTrue(
+                (root / 'assets' / 'preinstall' / 'AnyKernel3-RealmeGT2Pro-KSU-SUSFS-5.10.274-sync.zip').is_file()
+            )
+
+            # 2. PORT_KERNEL_RELEASE_TAG=local skips network and uses local AnyKernel3 zip
+            (device_dir / 'boot_custom.img').unlink()
+            res_local = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                work_dir="{root.as_posix()}"
+                base_product_device="RE547F"
+                enable_ksu="false"
+                PORT_CUSTOM_KERNEL=""
+                PORT_CUSTOM_DTBO=""
+                PORT_KERNEL_RELEASE_TAG="local"
+                patch_kernel() {{
+                    cp -f -- "$1" "${{work_dir}}/devices/${{base_product_device}}/$3"
+                }}
+                curl() {{ echo "unexpected curl call: $*" >&2; return 99; }}
+                _port::stage_custom_kernel || exit 2
+                '''
+            )
+            self.assertEqual(res_local.returncode, 0, res_local.stdout + res_local.stderr)
+            self.assertEqual((device_dir / 'boot_custom.img').read_bytes(), b'local-kernel-image')
+
+    def test_kernelsu_manager_fallback_to_susfs_repo_and_sha256_verification(self):
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            port = root / 'build' / 'portrom' / 'images'
+            (port / 'product').mkdir(parents=True, exist_ok=True)
+
+            valid_apk = root / 'KernelSU_release.apk'
+            with zipfile.ZipFile(valid_apk, 'w', compression=zipfile.ZIP_STORED) as zf:
+                zf.writestr('AndroidManifest.xml', '<manifest package="me.weishu.kernelsu"/>')
+                zf.writestr('classes.dex', b'k' * 600_000)
+            apk_sha256 = hashlib.sha256(valid_apk.read_bytes()).hexdigest()
+
+            curl_mock = f'''
+                curl() {{
+                    local out="" url="" expect_out="" after_dash=false arg
+                    for arg in "$@"; do
+                        if [[ "$after_dash" == true ]]; then
+                            url="$arg"
+                            continue
+                        fi
+                        if [[ "$arg" == "--" ]]; then
+                            after_dash=true
+                            continue
+                        fi
+                        if [[ -n "$expect_out" ]]; then
+                            out="$arg"
+                            expect_out=""
+                        elif [[ "$arg" == "-o" ]]; then
+                            expect_out=1
+                        fi
+                    done
+                    case "$url" in
+                        "https://nightly.link/"*)
+                            return 22
+                            ;;
+                        "https://api.github.com/repos/dollbluesvanus0/android_kernel_common_oneplus_sm8450/releases/latest")
+                            printf '{{"assets":[{{"browser_download_url":"https://github.com/dollbluesvanus0/android_kernel_common_oneplus_sm8450/releases/download/v1/KernelSU_v3.3.1.apk"}}]}}\n' > "$out"
+                            return 0
+                            ;;
+                        "https://github.com/dollbluesvanus0/android_kernel_common_oneplus_sm8450/releases/download/v1/KernelSU_v3.3.1.apk")
+                            cp -f "{valid_apk.as_posix()}" "$out"
+                            return 0
+                            ;;
+                    esac
+                    return 22
+                }}
+            '''
+
+            # 1. nightly.link fails -> falls back to susfs_module_repo release and passes SHA-256
+            res_ok = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                cd "{root.as_posix()}" || exit 1
+                work_dir="{root.as_posix()}"
+                install_via=false
+                install_play_store=false
+                install_kernelsu=true
+                install_keyboard=false
+                ksu_manager_run_id=44884831714
+                PORT_KSU_MANAGER_SHA256="{apk_sha256}"
+                {curl_mock}
+                _port::install_preinstalled_apps || exit 2
+                '''
+            )
+            self.assertEqual(res_ok.returncode, 0, res_ok.stdout + res_ok.stderr)
+            self.assertTrue((port / 'system_ext' / 'etc' / 'ksu_preset' / 'KernelSU.apk').is_file())
+
+            # 2. Wrong SHA-256 fails cleanly
+            res_bad = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                cd "{root.as_posix()}" || exit 1
+                work_dir="{root.as_posix()}"
+                install_via=false
+                install_play_store=false
+                install_kernelsu=true
+                install_keyboard=false
+                ksu_manager_run_id=44884831714
+                PORT_KSU_MANAGER_SHA256="{'0' * 64}"
+                {curl_mock}
+                _port::install_preinstalled_apps
+                '''
+            )
+            self.assertNotEqual(res_bad.returncode, 0)
+
 
 if __name__ == '__main__':
     unittest.main()

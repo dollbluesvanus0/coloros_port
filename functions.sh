@@ -1849,6 +1849,74 @@ _port::is_android_boot_image() {
     [[ "$(LC_ALL=C dd if="${img_path}" bs=8 count=1 2>/dev/null)" == "ANDROID!" ]]
 }
 
+_port::verify_file_sha256() {
+    local file="${1:-}"
+    local expected="${2:-}"
+    expected="$(printf '%s' "${expected}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+    [[ -n "${expected}" ]] || return 0
+    [[ -f "${file}" ]] || return 1
+    local actual=""
+    actual="$(port_sha256_file "${file}" 2>/dev/null | tr '[:upper:]' '[:lower:]')" || actual=""
+    if [[ -z "${actual}" || "${actual}" != "${expected}" ]]; then
+        error "SHA-256 校验失败 (${file}): 期望=${expected}, 实际=${actual:-unknown}" \
+            "SHA-256 verification failed (${file}): expected=${expected}, actual=${actual:-unknown}"
+        return 1
+    fi
+    return 0
+}
+
+_port::resolve_release_kernel_zip() {
+    local release_tag="${1:-latest}"
+    local repo_slug="${PORT_SUSFS_MODULE_REPO:-${susfs_module_repo:-dollbluesvanus0/android_kernel_common_oneplus_sm8450}}"
+    local owner="${repo_slug%%/*}"
+    local repo="${repo_slug#*/}"
+    local root="${work_dir:-.}"
+    local cache_dir="${root}/assets/preinstall"
+    if [[ -z "${owner}" || -z "${repo}" || "${owner}" == "${repo_slug}" ]]; then
+        return 1
+    fi
+
+    mkdir -p "${cache_dir}" || return 1
+    local doc_tmp dl_url=""
+    doc_tmp="$(mktemp "${cache_dir}/.kernel_release.XXXXXX")" || return 1
+    if _port::fetch_github_latest_release_doc "${owner}" "${repo}" "${doc_tmp}" "${release_tag}"; then
+        dl_url="$(_port::extract_github_asset_url "${doc_tmp}" "${owner}" "${repo}" 'AnyKernel3-RealmeGT2Pro-KSU-SUSFS[^"]*\.zip' 2>/dev/null || true)"
+        if [[ -z "${dl_url}" ]]; then
+            dl_url="$(_port::extract_github_asset_url "${doc_tmp}" "${owner}" "${repo}" 'AnyKernel3[^"]*\.zip' 2>/dev/null || true)"
+        fi
+    fi
+    rm -f -- "${doc_tmp}"
+    [[ -n "${dl_url}" ]] || return 1
+
+    local asset_name=""
+    asset_name="$(basename -- "${dl_url%%\?*}")"
+    [[ -n "${asset_name}" && "${asset_name}" == *.zip ]] || asset_name="AnyKernel3-release.zip"
+    local cached_zip="${cache_dir}/${asset_name}"
+
+    if [[ -f "${cached_zip}" ]] && unzip -tq "${cached_zip}" >/dev/null 2>&1 \
+        && unzip -l "${cached_zip}" 2>/dev/null | grep -q "anykernel.sh"; then
+        printf '%s\n' "${cached_zip}"
+        return 0
+    fi
+
+    local dl_tmp="${cached_zip}.tmp.$$"
+    blue "从 GitHub Release 下载内核包 (${repo_slug}@${release_tag}): ${asset_name}" \
+        "Downloading kernel package from GitHub Release (${repo_slug}@${release_tag}): ${asset_name}" >&2
+    if curl -fsSL --connect-timeout 15 --max-time 300 --retry 2 --retry-delay 2 \
+        -o "${dl_tmp}" -- "${dl_url}" 2>/dev/null \
+        && unzip -tq "${dl_tmp}" >/dev/null 2>&1 \
+        && unzip -l "${dl_tmp}" 2>/dev/null | grep -q "anykernel.sh"; then
+        mv -f -- "${dl_tmp}" "${cached_zip}" || {
+            rm -f -- "${dl_tmp}"
+            return 1
+        }
+        printf '%s\n' "${cached_zip}"
+        return 0
+    fi
+    rm -f -- "${dl_tmp}"
+    return 1
+}
+
 _port::stage_custom_kernel() {
     local device_dir="${work_dir}/devices/${base_product_device}"
     local code_dir=""
@@ -1858,6 +1926,7 @@ _port::stage_custom_kernel() {
     local tmp_root="${work_dir}/tmp"
     local explicit_kernel="${PORT_CUSTOM_KERNEL:-}"
     local explicit_dtbo="${PORT_CUSTOM_DTBO:-}"
+    local release_tag="${PORT_KERNEL_RELEASE_TAG:-}"
     local zip anykernel_variant anykernel_dir kernel_file dtb_file dtbo_img
     local explicit_kernel_applied="false"
     local search_dirs=("${device_dir}")
@@ -1869,6 +1938,22 @@ _port::stage_custom_kernel() {
         "${tmp_root}/anykernel-ksu" \
         "${tmp_root}/anykernel-noksu" \
         "${tmp_root}/anykernel-explicit"
+
+    local has_local_ak="false"
+    if [[ -n "$(find "${search_dirs[@]}" -type f -name 'AnyKernel3*.zip' -print -quit 2>/dev/null)" ]]; then
+        has_local_ak="true"
+    fi
+    if [[ -z "${explicit_kernel}" && "${release_tag}" != "local" && ( -n "${release_tag}" || "${has_local_ak}" != "true" ) ]]; then
+        local resolved_kernel_zip=""
+        if resolved_kernel_zip="$(_port::resolve_release_kernel_zip "${release_tag:-latest}")"; then
+            explicit_kernel="${resolved_kernel_zip}"
+            blue "使用 GitHub Release 内核包 (${release_tag:-latest}): ${explicit_kernel}" \
+                "Using GitHub Release kernel package (${release_tag:-latest}): ${explicit_kernel}"
+        elif [[ "${has_local_ak}" == "true" ]]; then
+            yellow "未能从 GitHub Release 获取内核包 (${release_tag:-latest})，回退至本地 AnyKernel3 压缩包" \
+                "Failed to fetch kernel package from GitHub Release (${release_tag:-latest}); falling back to local AnyKernel3 zip"
+        fi
+    fi
 
     if [[ -n "${explicit_kernel}" ]]; then
         if [[ ! -f "${explicit_kernel}" ]]; then
@@ -2425,15 +2510,28 @@ _port::fetch_github_latest_release_doc() {
     local owner="$1"
     local repo="$2"
     local out_file="$3"
-    local api_url="https://api.github.com/repos/${owner}/${repo}/releases/latest"
+    local req_tag="${4:-}"
     local gh_token="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
     local -a auth_args=()
     [[ -n "${gh_token}" ]] && auth_args=(-H "Authorization: Bearer ${gh_token}")
+
+    local api_url="https://api.github.com/repos/${owner}/${repo}/releases/latest"
+    if [[ -n "${req_tag}" && "${req_tag}" != "latest" ]]; then
+        api_url="https://api.github.com/repos/${owner}/${repo}/releases/tags/${req_tag}"
+    fi
 
     if curl -fsSL "${auth_args[@]}" --connect-timeout 15 --max-time 60 -o "${out_file}" -- "${api_url}" 2>/dev/null; then
         if grep -q '/releases/download/' "${out_file}" 2>/dev/null; then
             return 0
         fi
+    fi
+
+    if [[ -n "${req_tag}" && "${req_tag}" != "latest" ]]; then
+        local exp_url="https://github.com/${owner}/${repo}/releases/expanded_assets/${req_tag}"
+        if curl -fsSL --connect-timeout 15 --max-time 60 -o "${out_file}" -- "${exp_url}" 2>/dev/null; then
+            return 0
+        fi
+        return 1
     fi
 
     local latest_url="https://github.com/${owner}/${repo}/releases/latest"
@@ -5233,6 +5331,7 @@ _port::install_preinstalled_apps() {
         local ksu_repo="${ksu_repo_name:-KernelSU}"
         local ksu_run_id="${PORT_KSU_MANAGER_RUN_ID:-${ksu_manager_run_id:-44884831714}}"
         local ksu_custom_url="${PORT_KSU_MANAGER_URL:-}"
+        local ksu_sha256="${PORT_KSU_MANAGER_SHA256:-${ksu_manager_sha256:-}}"
         local ksu_cache_name="KernelSU.apk"
         if [[ -n "${ksu_run_id}" && "${ksu_run_id}" != "latest" && -z "${ksu_custom_url}" ]]; then
             ksu_cache_name="KernelSU-run-${ksu_run_id}.apk"
@@ -5243,6 +5342,14 @@ _port::install_preinstalled_apps() {
             "devices/common/apps/KernelSU" \
             "devices/common/kernelsu" \
             "assets/preinstall/${ksu_cache_name}" 2>/dev/null)" || ksu_apk=""
+        if [[ -n "${ksu_apk}" && -n "${ksu_sha256}" ]] && ! _port::verify_file_sha256 "${ksu_apk}" "${ksu_sha256}"; then
+            if [[ "${ksu_apk}" == "${cache_dir}/"* || "${ksu_apk}" == "assets/preinstall/"* ]]; then
+                rm -f -- "${ksu_apk}"
+                ksu_apk=""
+            else
+                return 1
+            fi
+        fi
         if [[ -z "${ksu_apk}" ]]; then
             mkdir -p "${cache_dir}" || return 1
             ksu_apk="${cache_dir}/${ksu_cache_name}"
@@ -5279,14 +5386,37 @@ _port::install_preinstalled_apps() {
                 rm -rf -- "${ksu_zip_tmp}" "${ksu_extract_dir}"
 
                 if [[ "${ksu_artifact_ok}" != "true" ]]; then
-                    yellow "指定 KernelSU Actions 构建 (run ${ksu_run_id}) 下载失败，回退至最新 Release..." \
-                        "Pinned KernelSU Actions artifact (run ${ksu_run_id}) unavailable; falling back to latest release..."
-                    ksu_run_id="latest"
+                    yellow "指定 KernelSU Actions 构建 (run ${ksu_run_id}) 下载失败，检查内核发布仓库与最新 Release..." \
+                        "Pinned KernelSU Actions artifact (run ${ksu_run_id}) unavailable; checking kernel release repo before falling back to latest release..."
                     ksu_apk="${cache_dir}/KernelSU.apk"
-                    local ksu_fallback_cached=""
-                    ksu_fallback_cached="$(_port::find_local_preinstall_apk "assets/preinstall/KernelSU.apk" 2>/dev/null || true)"
-                    if [[ -n "${ksu_fallback_cached}" && -f "${ksu_fallback_cached}" ]]; then
-                        ksu_apk="${ksu_fallback_cached}"
+                    local susfs_repo="${PORT_SUSFS_MODULE_REPO:-${susfs_module_repo:-dollbluesvanus0/android_kernel_common_oneplus_sm8450}}"
+                    local susfs_owner="${susfs_repo%%/*}"
+                    local susfs_name="${susfs_repo#*/}"
+                    local susfs_tag="${PORT_KERNEL_RELEASE_TAG:-${kernel_release_tag:-latest}}"
+                    [[ "${susfs_tag}" == "local" ]] && susfs_tag="latest"
+                    if [[ -n "${susfs_owner}" && -n "${susfs_name}" && "${susfs_owner}" != "${susfs_repo}" ]]; then
+                        local susfs_json_tmp susfs_apk_url=""
+                        susfs_json_tmp="$(mktemp "${cache_dir}/.ksu_susfs_rel.XXXXXX")" || return 1
+                        if _port::fetch_github_latest_release_doc "${susfs_owner}" "${susfs_name}" "${susfs_json_tmp}" "${susfs_tag}"; then
+                            susfs_apk_url="$(_port::extract_github_asset_url "${susfs_json_tmp}" "${susfs_owner}" "${susfs_name}" 'KernelSU[^"]*\.apk' 2>/dev/null || true)"
+                        fi
+                        rm -f -- "${susfs_json_tmp}"
+                        if [[ -n "${susfs_apk_url}" ]]; then
+                            blue "从 ${susfs_repo} Release 下载 KernelSU 管理器 APK..." \
+                                "Downloading KernelSU Manager APK from ${susfs_repo} release..."
+                            if _port::download_valid_apk "${susfs_apk_url}" "${ksu_apk}" 500000; then
+                                ksu_artifact_ok=true
+                            fi
+                        fi
+                    fi
+
+                    if [[ "${ksu_artifact_ok}" != "true" ]]; then
+                        ksu_run_id="latest"
+                        local ksu_fallback_cached=""
+                        ksu_fallback_cached="$(_port::find_local_preinstall_apk "assets/preinstall/KernelSU.apk" 2>/dev/null || true)"
+                        if [[ -n "${ksu_fallback_cached}" && -f "${ksu_fallback_cached}" ]]; then
+                            ksu_apk="${ksu_fallback_cached}"
+                        fi
                     fi
                 fi
             fi
@@ -5311,6 +5441,12 @@ _port::install_preinstalled_apps() {
                     return 1
                 fi
             fi
+        fi
+        if [[ -n "${ksu_sha256}" ]] && ! _port::verify_file_sha256 "${ksu_apk}" "${ksu_sha256}"; then
+            if [[ "${ksu_apk}" == "${cache_dir}/"* || "${ksu_apk}" == "assets/preinstall/"* ]]; then
+                rm -f -- "${ksu_apk}"
+            fi
+            return 1
         fi
         local ksu_preset_dir="${image_root}/system_ext/etc/ksu_preset"
         rm -rf -- "${image_root}/product/app/KernelSU"
@@ -5751,6 +5887,7 @@ _port::resolve_ksu_module_zip() {
     local repo_slug="$3"
     local asset_regex="$4"
     local cache_name="$5"
+    local release_tag="${6:-}"
     local root="${work_dir:-.}"
     local preset_src="${root}/devices/common/ksu_preset"
     local cache_dir="${root}/assets/preinstall"
@@ -5765,34 +5902,47 @@ _port::resolve_ksu_module_zip() {
     fi
 
     local cached_zip="${cache_dir}/${cache_name}"
+    if [[ -n "${release_tag}" && "${release_tag}" != "latest" && "${release_tag}" != "local" ]]; then
+        local safe_tag="${release_tag//[^A-Za-z0-9._-]/_}"
+        if [[ "${cache_name}" == *.zip ]]; then
+            cached_zip="${cache_dir}/${cache_name%.zip}-${safe_tag}.zip"
+        else
+            cached_zip="${cache_dir}/${cache_name}-${safe_tag}"
+        fi
+    fi
     if [[ -f "${cached_zip}" ]] && unzip -tq "${cached_zip}" >/dev/null 2>&1; then
         printf '%s\n' "${cached_zip}"
         return 0
+    fi
+    if [[ "${release_tag}" == "local" ]]; then
+        yellow "本地未找到 ${label} 模块 (${local_glob})，且已配置为仅本地模式" \
+            "Local ${label} module (${local_glob}) not found and release tag is set to local" >&2
+        return 1
     fi
 
     local owner="${repo_slug%%/*}"
     local repo="${repo_slug#*/}"
     if [[ -z "${owner}" || -z "${repo}" || "${owner}" == "${repo_slug}" ]]; then
         yellow "无效的 KSU 模块仓库配置 (${label}): ${repo_slug}" \
-            "Invalid KSU module repo (${label}): ${repo_slug}"
+            "Invalid KSU module repo (${label}): ${repo_slug}" >&2
         return 1
     fi
 
     mkdir -p "${cache_dir}" || return 1
     local doc_tmp dl_url=""
     doc_tmp="$(mktemp "${cache_dir}/.mod_release.XXXXXX")" || return 1
-    if _port::fetch_github_latest_release_doc "${owner}" "${repo}" "${doc_tmp}"; then
+    if _port::fetch_github_latest_release_doc "${owner}" "${repo}" "${doc_tmp}" "${release_tag}"; then
         dl_url="$(_port::extract_github_asset_url "${doc_tmp}" "${owner}" "${repo}" "${asset_regex}" 2>/dev/null || true)"
     fi
     rm -f -- "${doc_tmp}"
 
     if [[ -z "${dl_url}" ]]; then
         yellow "未找到 ${label} 模块发布包 (${repo_slug})" \
-            "Release asset not found for ${label} module (${repo_slug})"
+            "Release asset not found for ${label} module (${repo_slug})" >&2
         return 1
     fi
 
-    blue "下载 ${label} KSU 模块..." "Downloading ${label} KSU module..."
+    blue "下载 ${label} KSU 模块..." "Downloading ${label} KSU module..." >&2
     if curl -fsSL --connect-timeout 15 --max-time 180 --retry 2 --retry-delay 2 \
         -o "${cached_zip}" -- "${dl_url}" 2>/dev/null \
         && unzip -tq "${cached_zip}" >/dev/null 2>&1; then
@@ -5801,7 +5951,7 @@ _port::resolve_ksu_module_zip() {
     fi
 
     rm -f -- "${cached_zip}"
-    yellow "下载 ${label} 模块失败: ${dl_url}" "Failed to download ${label} module: ${dl_url}"
+    yellow "下载 ${label} 模块失败: ${dl_url}" "Failed to download ${label} module: ${dl_url}" >&2
     return 1
 }
 
@@ -5823,19 +5973,24 @@ _port::stage_play_integrity_preset() {
 
     local susfs_repo="${PORT_SUSFS_MODULE_REPO:-${susfs_module_repo:-dollbluesvanus0/android_kernel_common_oneplus_sm8450}}"
     local pif_repo_slug="${PORT_PIF_REPO:-${pif_repo:-osm0sis/PlayIntegrityFork}}"
+    local kernel_tag="${PORT_KERNEL_RELEASE_TAG:-${kernel_release_tag:-latest}}"
     local strict="${PORT_PI_STRICT:-false}"
 
     rm -rf -- "${preset_dir}"
     mkdir -p "${preset_dir}" "$(dirname "${sh_file}")" "$(dirname "${rc_file}")" || return 1
 
     local staged_count=0
-    local spec mod_zip
+    local spec mod_zip mod_tag
     for spec in \
         "susfs4ksu|ksu_module_susfs*.zip|${susfs_repo}|ksu_module_susfs[^\"]*\\.zip|ksu_module_susfs.zip" \
         "PlayIntegrityFork|PlayIntegrityFork*.zip|${pif_repo_slug}|PlayIntegrityFork[^\"]*\\.zip|PlayIntegrityFork.zip"; do
         IFS='|' read -r mod_label mod_glob mod_repo mod_regex mod_cache <<< "${spec}"
         mod_zip=""
-        if ! mod_zip="$(_port::resolve_ksu_module_zip "${mod_label}" "${mod_glob}" "${mod_repo}" "${mod_regex}" "${mod_cache}")"; then
+        mod_tag=""
+        if [[ "${mod_repo}" == "${susfs_repo}" ]]; then
+            mod_tag="${kernel_tag}"
+        fi
+        if ! mod_zip="$(_port::resolve_ksu_module_zip "${mod_label}" "${mod_glob}" "${mod_repo}" "${mod_regex}" "${mod_cache}" "${mod_tag}")"; then
             if [[ "${strict}" == "true" ]]; then
                 return 1
             fi
@@ -5889,6 +6044,14 @@ _port::stage_play_integrity_preset() {
         staged_count=$((staged_count + 1))
     done
 
+    if (( staged_count == 0 )); then
+        rm -rf -- "${preset_dir}" "${sh_file}" "${rc_file}"
+        rmdir "${image_root}/system_ext/etc/ksu_preset" 2>/dev/null || true
+        yellow "未成功部署任何 Play Integrity 预设模块，跳过初始化脚本注册" \
+            "No Play Integrity preset modules were staged; skipping init script registration"
+        return 0
+    fi
+
     _port::register_system_ext_entry "${image_root}" "system_ext/etc/ksu_preset" "u:object_r:system_file:s0" 0 0 0755
     _port::register_system_ext_entry "${image_root}" "${preset_rel}" "u:object_r:system_file:s0" 0 0 0755
 
@@ -5912,22 +6075,39 @@ _port::stage_play_integrity_preset() {
 #!/system/bin/sh
 # Deploy bundled KernelSU Play Integrity modules once after Format Data.
 MARKER="/data/adb/.coloros_port_pi_inited"
+LOG_FILE="/data/adb/coloros_port_pi_init.log"
 PRESET_DIR="/system_ext/etc/ksu_preset/modules"
 MODULES_DIR="/data/adb/modules"
+
+log() {
+    printf '[coloros_port_pi_init] %s\n' "$*" >> "${LOG_FILE}" 2>/dev/null || true
+}
 
 [ -f "${MARKER}" ] && exit 0
 [ -d "${PRESET_DIR}" ] || exit 0
 [ -d /data/adb ] || mkdir -p /data/adb || exit 0
 
-mkdir -p "${MODULES_DIR}"
+if ! mkdir -p "${MODULES_DIR}" 2>>"${LOG_FILE}"; then
+    log "ERROR: failed to create ${MODULES_DIR}"
+    exit 1
+fi
 chmod 0755 /data/adb "${MODULES_DIR}" 2>/dev/null || true
 
+failed=0
 for mod_src in "${PRESET_DIR}"/*; do
     [ -d "${mod_src}" ] || continue
     mod_id="${mod_src##*/}"
     mod_dst="${MODULES_DIR}/${mod_id}"
     if [ ! -d "${mod_dst}" ]; then
-        cp -af "${mod_src}" "${mod_dst}" 2>/dev/null || cp -a "${mod_src}" "${mod_dst}" 2>/dev/null || continue
+        if cp -af "${mod_src}" "${mod_dst}" 2>>"${LOG_FILE}" || cp -a "${mod_src}" "${mod_dst}" 2>>"${LOG_FILE}"; then
+            log "installed ${mod_id}"
+        else
+            log "ERROR: failed to copy ${mod_id} to ${mod_dst}"
+            failed=$((failed + 1))
+            continue
+        fi
+    else
+        log "kept existing ${mod_id}"
     fi
     find "${mod_dst}" -type d -exec chmod 0755 {} + 2>/dev/null || true
     find "${mod_dst}" -type f -name '*.sh' -exec chmod 0755 {} + 2>/dev/null || true
@@ -5957,7 +6137,15 @@ for pif_dir in "${MODULES_DIR}"/*; do
 done
 
 restorecon -R /data/adb >/dev/null 2>&1 || true
-touch "${MARKER}" 2>/dev/null || true
+if [ "${failed}" -eq 0 ]; then
+    if touch "${MARKER}" 2>>"${LOG_FILE}"; then
+        log "completed successfully"
+    else
+        log "ERROR: failed to write marker ${MARKER}"
+    fi
+else
+    log "ERROR: ${failed} module(s) failed to copy; marker not written"
+fi
 EOF
     chmod 0755 "${sh_file}" 2>/dev/null || true
 
