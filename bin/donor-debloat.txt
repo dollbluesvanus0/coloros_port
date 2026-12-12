@@ -11,10 +11,9 @@ my_stock/app/OplusCamera
 my_stock/priv-app/OplusCamera
 my_product/app/AudioEffectCenter
 my_product/app/BaiduInput
+my_product/app/BaiduInput_U_Product
 my_product/product_overlay
-my_product/decouping_wallpaper/commin/intuition_wallpaper
 my_product/decouping_wallpaper/common/intuition_wallpaper
-my_product/my_product/decouping_wallpaper/commin/intuition_wallpaper
 my_product/my_product/decouping_wallpaper/common/intuition_wallpaper
 my_stock/app/ADS
 my_stock/app/BeaconLink
@@ -133,3 +132,7 @@ system_ext/app/RsmcSatelliteAuth
 system_ext/app/TTSatelliteAuth
 system_ext/priv-app/BeidouMsgService
 system_ext/priv-app/UpgradeGuide
+my_stock/app/AssistantScreen
+my_stock/app/DigitalWellBeing
+my_stock/priv-app/GlobalSearch
+my_stock/priv-app/LockAssistant

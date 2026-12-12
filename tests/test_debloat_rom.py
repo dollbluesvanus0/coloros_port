@@ -90,8 +90,14 @@ class DebloatTests(unittest.TestCase):
             'my_region/app/Instant',
             'my_stock/priv-app/OPMemberShip',
             'system_ext/priv-app/BeidouMsgService',
+            'my_product/app/BaiduInput_U_Product',
+            'my_stock/app/AssistantScreen',
+            'my_stock/app/DigitalWellBeing',
+            'my_stock/priv-app/GlobalSearch',
+            'my_stock/priv-app/LockAssistant',
         ):
             self.assertIn(expected, manifest_text)
+        self.assertFalse(any('commin' in line for line in manifest_text))
         # DRS hosts the com.oplus.framework.network.drs providers used by
         # system_server; removing it causes endless provider lookup errors.
         # DeepThinker, MCS, Metis, and RomUpdate cause similar retry spam.

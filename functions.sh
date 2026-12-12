@@ -4740,12 +4740,18 @@ _port::register_system_ext_entry() {
 
 _port::enforce_perf_props() {
     local image_root="$1"
-    local logd_lite_enabled="${PORT_LOGD_LITE:-${logd_lite:-false}}"
+    local logd_lite_enabled="${PORT_LOGD_LITE:-${logd_lite:-true}}"
     local prop_name
     for prop_name in build.prop default.prop; do
         {
             printf 'set-existing ro.surface_flinger.game_default_frame_rate_override=120\n'
             printf 'set-existing debug.oplus.systrace_enhance=false\n'
+            printf 'set-existing dalvik.vm.dex2oat-threads=6\n'
+            printf 'set-existing dalvik.vm.boot-dex2oat-threads=8\n'
+            printf 'set-existing dalvik.vm.background-dex2oat-threads=4\n'
+            printf 'set-existing debug.sf.oplus_display_trace.enable=0\n'
+            printf 'set-existing debug.sf.predict_hwc_composition_strategy=1\n'
+            printf 'set-existing ro.surface_flinger.use_content_detection_for_refresh_rate=true\n'
             if [[ "${logd_lite_enabled}" == "true" ]]; then
                 printf 'set-existing ro.logd.size=64K\n'
                 printf 'set-existing ro.logd.size.stats=64K\n'
@@ -4762,6 +4768,12 @@ _port::enforce_perf_props() {
                 sed -i -E \
                     -e 's|^ro\.surface_flinger\.game_default_frame_rate_override=.*|ro.surface_flinger.game_default_frame_rate_override=120|' \
                     -e 's|^debug\.oplus\.systrace_enhance=.*|debug.oplus.systrace_enhance=false|' \
+                    -e 's|^dalvik\.vm\.dex2oat-threads=.*|dalvik.vm.dex2oat-threads=6|' \
+                    -e 's|^dalvik\.vm\.boot-dex2oat-threads=.*|dalvik.vm.boot-dex2oat-threads=8|' \
+                    -e 's|^dalvik\.vm\.background-dex2oat-threads=.*|dalvik.vm.background-dex2oat-threads=4|' \
+                    -e 's|^debug\.sf\.oplus_display_trace\.enable=.*|debug.sf.oplus_display_trace.enable=0|' \
+                    -e 's|^debug\.sf\.predict_hwc_composition_strategy=.*|debug.sf.predict_hwc_composition_strategy=1|' \
+                    -e 's|^ro\.surface_flinger\.use_content_detection_for_refresh_rate=.*|ro.surface_flinger.use_content_detection_for_refresh_rate=true|' \
                     "${pf}" || return 1
                 if [[ "${logd_lite_enabled}" == "true" ]]; then
                     sed -i -E \
@@ -4778,6 +4790,26 @@ _port::enforce_perf_props() {
             return "${rc}"
         fi
     done
+
+    local my_prod_prop="${image_root}/my_product/build.prop"
+    if [[ -f "${my_prod_prop}" ]]; then
+        local kv k v
+        for kv in \
+            "dalvik.vm.dex2oat-threads=6" \
+            "dalvik.vm.boot-dex2oat-threads=8" \
+            "dalvik.vm.background-dex2oat-threads=4" \
+            "debug.sf.oplus_display_trace.enable=0" \
+            "debug.sf.predict_hwc_composition_strategy=1" \
+            "ro.surface_flinger.use_content_detection_for_refresh_rate=true"; do
+            k="${kv%%=*}"
+            v="${kv#*=}"
+            if grep -q "^${k}=" "${my_prod_prop}"; then
+                sed -i "s|^${k}=.*|${k}=${v}|" "${my_prod_prop}" || return 1
+            else
+                printf '%s=%s\n' "${k}" "${v}" >> "${my_prod_prop}" || return 1
+            fi
+        done
+    fi
 
     if [[ "${logd_lite_enabled}" == "true" ]]; then
         local bruce_prop="${image_root}/my_product/etc/bruce/build.prop"
@@ -4820,15 +4852,24 @@ _port::stage_ui_boot_dexopt() {
     mkdir -p "$(dirname "${sh_file}")" "$(dirname "${rc_file}")" || return 1
     cat <<'EOF' > "${sh_file}"
 #!/system/bin/sh
-# Compile core UI packages once after first boot when left in verify/run-from-apk.
-for pkg in com.android.systemui com.android.launcher; do
+# Compile core UI packages once after first boot when left in verify/run-from-apk/extract.
+for pkg in \
+    com.android.systemui \
+    com.android.launcher \
+    com.android.settings \
+    com.oplus.battery \
+    com.coloros.gallery3d \
+    com.oplus.aod \
+    com.oplus.wallpapers \
+    com.google.android.inputmethod.latin; do
+    /system/bin/pm path "${pkg}" >/dev/null 2>&1 || continue
     status="$(/system/bin/dumpsys package "${pkg}" 2>/dev/null | grep -m1 'status=' || true)"
     case "${status}" in
-        *status=run-from-apk*|*status=verify*)
+        *status=run-from-apk*|*status=verify*|*status=extract*)
             /system/bin/cmd package compile -m speed-profile -f "${pkg}" >/dev/null 2>&1 || true
             after="$(/system/bin/dumpsys package "${pkg}" 2>/dev/null | grep -m1 'status=' || true)"
             case "${after}" in
-                *status=run-from-apk*|*status=verify*)
+                *status=run-from-apk*|*status=verify*|*status=extract*)
                     /system/bin/cmd package compile -m speed -f "${pkg}" >/dev/null 2>&1 || true
                     ;;
             esac
@@ -4882,20 +4923,92 @@ _port::stage_rom_optimizations() {
         fi
     fi
 
-    # Install SELinux-safe init tuning using only init-permitted paths (cgroup,
-    # proc, sysfs_dm) so Enforcing builds incur zero AVC denials.
+    # Install SELinux-safe init tuning plus companion post-boot tuning script
+    # (delayed 5s so Oplus post-boot daemons do not clobber uclamp/VM/I/O values).
     if [[ -d "${image_root}/system_ext/etc" ]]; then
         local init_dir="${image_root}/system_ext/etc/init"
+        local bin_dir="${image_root}/system_ext/bin"
         local rc_file="${init_dir}/coloros_port_tuning.rc"
-        mkdir -p "${init_dir}" || return 1
+        local sh_file="${bin_dir}/coloros_port_tuning.sh"
+        mkdir -p "${init_dir}" "${bin_dir}" || return 1
+        cat <<'EOF' > "${sh_file}"
+#!/system/bin/sh
+# ColorOS Port delayed post-boot runtime tuning (uclamp, dynamic I/O, VM/sched, display trace).
+sleep 5
+
+write_val() {
+    [ -w "$1" ] && printf '%s\n' "$2" > "$1" 2>/dev/null || true
+}
+
+# uclamp UI boost & background clamping
+write_val /dev/cpuctl/top-app/cpu.uclamp.min 10
+write_val /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 1
+for grp in display systemui touch; do
+    write_val "/dev/cpuctl/${grp}/cpu.uclamp.min" 15
+    write_val "/dev/cpuctl/${grp}/cpu.uclamp.latency_sensitive" 1
+done
+write_val /dev/cpuctl/foreground/cpu.uclamp.min 5
+write_val /dev/cpuctl/background/cpu.uclamp.max 40
+write_val /dev/cpuctl/dex2oat/cpu.uclamp.max 50
+
+# Dynamic block device I/O tuning (all dm-* and sd* queues)
+for q in /sys/block/dm-*/queue /sys/block/sd*/queue; do
+    [ -d "${q}" ] || continue
+    write_val "${q}/read_ahead_kb" 128
+    write_val "${q}/iostats" 0
+done
+
+# VM & scheduler sysctls
+write_val /proc/sys/vm/swappiness 60
+write_val /proc/sys/vm/page-cluster 0
+write_val /proc/sys/vm/vfs_cache_pressure 80
+write_val /proc/sys/vm/dirty_background_ratio 5
+write_val /proc/sys/vm/dirty_ratio 15
+write_val /proc/sys/vm/stat_interval 10
+write_val /proc/sys/vm/compaction_proactiveness 0
+write_val /proc/sys/vm/watermark_scale_factor 10
+write_val /proc/sys/kernel/sched_schedstats 0
+write_val /dev/memcg/apps/memory.swappiness 60
+write_val /dev/memcg/system/memory.swappiness 50
+
+# Disable Oplus SurfaceFlinger display tracing
+[ -x /system/bin/setprop ] && /system/bin/setprop debug.sf.oplus_display_trace.enable 0 2>/dev/null || true
+EOF
+        chmod 0755 "${sh_file}" 2>/dev/null || true
+
         cat <<'EOF' > "${rc_file}"
-# ColorOS Port runtime VM and device-mapper readahead tuning
+# ColorOS Port runtime VM, uclamp, and device-mapper readahead tuning
+service coloros_port_tuning /system/bin/sh /system_ext/bin/coloros_port_tuning.sh
+    class late_start
+    user root
+    group root
+    seclabel u:r:su:s0
+    disabled
+    oneshot
+
 on property:sys.boot_completed=1
     write /dev/memcg/apps/memory.swappiness 60
     write /dev/memcg/system/memory.swappiness 50
     write /proc/sys/vm/swappiness 60
     write /proc/sys/vm/vfs_cache_pressure 80
     write /proc/sys/vm/page-cluster 0
+    write /proc/sys/vm/dirty_background_ratio 5
+    write /proc/sys/vm/dirty_ratio 15
+    write /proc/sys/vm/stat_interval 10
+    write /proc/sys/vm/compaction_proactiveness 0
+    write /proc/sys/vm/watermark_scale_factor 10
+    write /proc/sys/kernel/sched_schedstats 0
+    write /dev/cpuctl/top-app/cpu.uclamp.min 10
+    write /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/display/cpu.uclamp.min 15
+    write /dev/cpuctl/display/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/systemui/cpu.uclamp.min 15
+    write /dev/cpuctl/systemui/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/touch/cpu.uclamp.min 15
+    write /dev/cpuctl/touch/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/foreground/cpu.uclamp.min 5
+    write /dev/cpuctl/background/cpu.uclamp.max 40
+    write /dev/cpuctl/dex2oat/cpu.uclamp.max 50
     write /sys/block/dm-0/queue/read_ahead_kb 128
     write /sys/block/dm-1/queue/read_ahead_kb 128
     write /sys/block/dm-2/queue/read_ahead_kb 128
@@ -4915,15 +5028,20 @@ on property:sys.boot_completed=1
     write /sys/block/dm-16/queue/read_ahead_kb 128
     write /sys/block/dm-17/queue/read_ahead_kb 128
     write /sys/block/dm-73/queue/read_ahead_kb 128
+    setprop debug.sf.oplus_display_trace.enable 0
+    start coloros_port_tuning
 EOF
         chmod 0644 "${rc_file}" 2>/dev/null || true
 
+        _port::register_system_ext_entry "${image_root}" \
+            "system_ext/bin/coloros_port_tuning.sh" \
+            "u:object_r:system_file:s0" 0 2000 0755
         _port::register_system_ext_entry "${image_root}" \
             "system_ext/etc/init/coloros_port_tuning.rc" \
             "u:object_r:system_file:s0" 0 0 0644
     fi
 
-    # Reduce excessive 512KB/1024KB readahead and BFQ overhead on UFS/userdata
+    # Reduce excessive 256KB/512KB/1024KB readahead and BFQ overhead on UFS/userdata
     # inside vendor post-boot scripts when vendor image is unpacked.
     local post_boot
     for post_boot in "${image_root}/vendor/bin"/init.kernel.post_boot-*.sh; do
@@ -4934,8 +5052,8 @@ EOF
             /^function configure_read_ahead_kb_values/ || /^configure_read_ahead_kb_values\(\)/ {
                 in_fn = 1
             }
-            in_fn && /ra_kb=512/ {
-                sub(/ra_kb=512/, "ra_kb=128")
+            in_fn && /ra_kb=(256|512|1024)/ {
+                gsub(/ra_kb=(256|512|1024)/, "ra_kb=128")
             }
             in_fn && /^\}/ {
                 print "    # coloros_port_io_tuning"

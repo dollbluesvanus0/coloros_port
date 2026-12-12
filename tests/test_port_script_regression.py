@@ -371,6 +371,12 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
         self.assertIn('_port::restore_stock_oplus_camera', port_text)
         self.assertIn('_port::stage_rom_optimizations', port_text)
         self.assertIn('debug.sf.oplus_display_trace.enable', port_text)
+        self.assertIn('debug.sf.predict_hwc_composition_strategy', port_text)
+        self.assertIn('ro.surface_flinger.use_content_detection_for_refresh_rate', port_text)
+        self.assertIn('dalvik.vm.dex2oat-threads', port_text)
+        self.assertIn('dalvik.vm.boot-dex2oat-threads', port_text)
+        self.assertIn('dalvik.vm.background-dex2oat-threads', port_text)
+        self.assertNotIn('dalvik.vm.isa.arm64.variant', port_text)
         self.assertIn('ro.audio.voiplog.on', port_text)
 
         with tempfile.TemporaryDirectory() as td:
@@ -390,7 +396,17 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             sys_prop.write_text('dalvik.vm.usap_pool_enabled=false\n', encoding='utf-8')
             ven_prop = img / 'vendor' / 'build.prop'
             ven_prop.parent.mkdir(parents=True, exist_ok=True)
-            ven_prop.write_text('ro.surface_flinger.game_default_frame_rate_override=60\n', encoding='utf-8')
+            ven_prop.write_text(
+                'ro.surface_flinger.game_default_frame_rate_override=60\n'
+                'debug.sf.oplus_display_trace.enable=1\n'
+                'debug.sf.predict_hwc_composition_strategy=0\n'
+                'ro.surface_flinger.use_content_detection_for_refresh_rate=false\n'
+                'dalvik.vm.dex2oat-threads=4\n',
+                encoding='utf-8',
+            )
+            my_prod_prop = img / 'my_product' / 'build.prop'
+            my_prod_prop.parent.mkdir(parents=True, exist_ok=True)
+            my_prod_prop.write_text('ro.product.test=1\n', encoding='utf-8')
             ven_def = img / 'vendor' / 'default.prop'
             ven_def.write_text('debug.oplus.systrace_enhance=true\n', encoding='utf-8')
             (img / 'system_ext' / 'etc').mkdir(parents=True, exist_ok=True)
@@ -401,9 +417,11 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             post_boot.write_text(
                 'function configure_read_ahead_kb_values() {\n'
                 '    if [ $MemTotal -le 3145728 ]; then\n'
-                '        ra_kb=128\n'
-                '    else\n'
+                '        ra_kb=256\n'
+                '    elif [ $MemTotal -le 6291456 ]; then\n'
                 '        ra_kb=512\n'
+                '    else\n'
+                '        ra_kb=1024\n'
                 '    fi\n'
                 '}\n',
                 encoding='utf-8',
@@ -427,27 +445,86 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             self.assertEqual(cam_ctx.count('com\\.oplus\\.camera\\.unit\\.sdk\\.xml'), 1)
 
             self.assertIn('dalvik.vm.usap_pool_enabled=true', sys_prop.read_text(encoding='utf-8'))
-            self.assertEqual(ven_prop.read_text(encoding='utf-8').strip(), 'ro.surface_flinger.game_default_frame_rate_override=120')
+            ven_prop_text = ven_prop.read_text(encoding='utf-8')
+            self.assertIn('ro.surface_flinger.game_default_frame_rate_override=120', ven_prop_text)
+            self.assertIn('debug.sf.oplus_display_trace.enable=0', ven_prop_text)
+            self.assertIn('debug.sf.predict_hwc_composition_strategy=1', ven_prop_text)
+            self.assertIn('ro.surface_flinger.use_content_detection_for_refresh_rate=true', ven_prop_text)
+            self.assertIn('dalvik.vm.dex2oat-threads=6', ven_prop_text)
+            my_prod_text = my_prod_prop.read_text(encoding='utf-8')
+            for expected_prop in (
+                'dalvik.vm.dex2oat-threads=6',
+                'dalvik.vm.boot-dex2oat-threads=8',
+                'dalvik.vm.background-dex2oat-threads=4',
+                'debug.sf.oplus_display_trace.enable=0',
+                'debug.sf.predict_hwc_composition_strategy=1',
+                'ro.surface_flinger.use_content_detection_for_refresh_rate=true',
+            ):
+                self.assertEqual(my_prod_text.count(expected_prop), 1, expected_prop)
             self.assertEqual(ven_def.read_text(encoding='utf-8').strip(), 'debug.oplus.systrace_enhance=false')
             self.assertEqual(se_prop.read_text(encoding='utf-8').strip(), 'debug.oplus.systrace_enhance=false')
             rc_text = (img / 'system_ext' / 'etc' / 'init' / 'coloros_port_tuning.rc').read_text(encoding='utf-8')
+            self.assertIn('service coloros_port_tuning /system/bin/sh /system_ext/bin/coloros_port_tuning.sh', rc_text)
+            self.assertIn('user root', rc_text)
+            self.assertIn('start coloros_port_tuning', rc_text)
             self.assertIn('write /dev/memcg/apps/memory.swappiness 60', rc_text)
             self.assertIn('write /dev/memcg/system/memory.swappiness 50', rc_text)
             self.assertIn('write /proc/sys/vm/swappiness 60', rc_text)
             self.assertIn('write /sys/block/dm-0/queue/read_ahead_kb 128', rc_text)
 
+            tuning_sh = img / 'system_ext' / 'bin' / 'coloros_port_tuning.sh'
+            self.assertTrue(tuning_sh.is_file())
+            tuning_sh_text = tuning_sh.read_text(encoding='utf-8')
+            self.assertIn('sleep 5', tuning_sh_text)
+            for snippet in (
+                '/dev/cpuctl/top-app/cpu.uclamp.min 10',
+                '/dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 1',
+                'for grp in display systemui touch; do',
+                '/dev/cpuctl/foreground/cpu.uclamp.min 5',
+                '/dev/cpuctl/background/cpu.uclamp.max 40',
+                '/dev/cpuctl/dex2oat/cpu.uclamp.max 50',
+                '/sys/block/dm-*/queue /sys/block/sd*/queue',
+                '/proc/sys/vm/dirty_background_ratio 5',
+                '/proc/sys/vm/dirty_ratio 15',
+                '/proc/sys/vm/stat_interval 10',
+                '/proc/sys/vm/compaction_proactiveness 0',
+                '/proc/sys/vm/watermark_scale_factor 10',
+                '/proc/sys/kernel/sched_schedstats 0',
+                '/dev/memcg/apps/memory.swappiness 60',
+                '/dev/memcg/system/memory.swappiness 50',
+                '/system/bin/setprop debug.sf.oplus_display_trace.enable 0',
+            ):
+                self.assertIn(snippet, tuning_sh_text)
+            self.assertEqual(subprocess.run(['sh', '-n', str(tuning_sh)], check=False).returncode, 0)
+
             ui_sh = img / 'system_ext' / 'bin' / 'coloros_port_ui_dexopt.sh'
             ui_rc = img / 'system_ext' / 'etc' / 'init' / 'coloros_port_ui_dexopt.rc'
             self.assertTrue(ui_sh.is_file())
             self.assertTrue(ui_rc.is_file())
-            self.assertIn('com.android.systemui', ui_sh.read_text(encoding='utf-8'))
+            ui_sh_text = ui_sh.read_text(encoding='utf-8')
+            self.assertEqual(subprocess.run(['sh', '-n', str(ui_sh)], check=False).returncode, 0)
+            self.assertIn('/system/bin/pm path "${pkg}"', ui_sh_text)
+            self.assertIn('*status=extract*', ui_sh_text)
+            for pkg in (
+                'com.android.systemui',
+                'com.android.launcher',
+                'com.android.settings',
+                'com.oplus.battery',
+                'com.coloros.gallery3d',
+                'com.oplus.aod',
+                'com.oplus.wallpapers',
+                'com.google.android.inputmethod.latin',
+            ):
+                self.assertIn(pkg, ui_sh_text)
             self.assertIn('seclabel u:r:shell:s0', ui_rc.read_text(encoding='utf-8'))
 
             se_ctx = (cfg / 'system_ext_file_contexts').read_text(encoding='utf-8')
+            self.assertEqual(se_ctx.count('coloros_port_tuning\\.sh'), 1)
             self.assertEqual(se_ctx.count('coloros_port_tuning\\.rc'), 1)
             self.assertEqual(se_ctx.count('coloros_port_ui_dexopt\\.sh'), 1)
             self.assertEqual(se_ctx.count('coloros_port_ui_dexopt\\.rc'), 1)
             se_fs = (cfg / 'system_ext_fs_config').read_text(encoding='utf-8')
+            self.assertEqual(se_fs.count('system_ext/bin/coloros_port_tuning.sh 0 2000 0755'), 1)
             self.assertEqual(se_fs.count('system_ext/etc/init/coloros_port_tuning.rc'), 1)
             self.assertEqual(se_fs.count('system_ext/bin/coloros_port_ui_dexopt.sh 0 2000 0755'), 1)
 
@@ -470,8 +547,10 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             self.assertIn('persist.logd.flowctrl.on=0', bruce_text)
 
             pb_text = post_boot.read_text(encoding='utf-8')
+            self.assertNotIn('ra_kb=256', pb_text)
             self.assertNotIn('ra_kb=512', pb_text)
-            self.assertIn('ra_kb=128', pb_text)
+            self.assertNotIn('ra_kb=1024', pb_text)
+            self.assertEqual(pb_text.count('ra_kb=128'), 3)
             self.assertEqual(pb_text.count('# coloros_port_io_tuning'), 1)
 
     def test_restore_stock_oplus_camera_purges_donor_and_restores_stock(self):
@@ -1330,7 +1409,7 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
         self.assertIn('erofs_compression=lz4hc,12', PORT_CONFIG.read_text(encoding='utf-8'))
         self.assertIn('install_keyboard=true', PORT_CONFIG.read_text(encoding='utf-8'))
         self.assertIn('ui_boot_dexopt=true', PORT_CONFIG.read_text(encoding='utf-8'))
-        self.assertIn('logd_lite=false', PORT_CONFIG.read_text(encoding='utf-8'))
+        self.assertIn('logd_lite=true', PORT_CONFIG.read_text(encoding='utf-8'))
 
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

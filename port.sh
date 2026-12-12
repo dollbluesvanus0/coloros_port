@@ -179,7 +179,7 @@ install_play_store="$(_port::lower "$(port_config_get install_play_store true)")
 install_kernelsu="$(_port::lower "$(port_config_get install_kernelsu true)")"
 install_keyboard="$(_port::lower "$(port_config_get install_keyboard true)")"
 ui_boot_dexopt="$(_port::lower "$(port_config_get ui_boot_dexopt true)")"
-logd_lite="$(_port::lower "$(port_config_get logd_lite false)")"
+logd_lite="$(_port::lower "$(port_config_get logd_lite true)")"
 enable_play_integrity_preset="$(_port::lower "$(port_config_get enable_play_integrity_preset true)")"
 susfs_module_repo="$(port_config_get susfs_module_repo 'dollbluesvanus0/android_kernel_common_oneplus_sm8450')"
 pif_repo="$(port_config_get pif_repo 'osm0sis/PlayIntegrityFork')"
@@ -1530,6 +1530,11 @@ EOF
     fi
     printf 'ro.oplus.game.camera.support_1_0=true\nro.oplus.audio.quiet_start=true\n'
     printf 'debug.sf.oplus_display_trace.enable=0\n'
+    printf 'debug.sf.predict_hwc_composition_strategy=1\n'
+    printf 'ro.surface_flinger.use_content_detection_for_refresh_rate=true\n'
+    printf 'dalvik.vm.dex2oat-threads=6\n'
+    printf 'dalvik.vm.boot-dex2oat-threads=8\n'
+    printf 'dalvik.vm.background-dex2oat-threads=4\n'
     printf 'debug.oplus.systrace_enhance=false\n'
     printf 'ro.audio.voiplog.on=false\n'
     printf 'persist.device_config.runtime_native_boot.iorap_perfetto_enable=false\n'
@@ -1583,6 +1588,11 @@ if [[ ${_prop_batch_v2_rc} -eq 127 ]]; then
     add_prop_v2 "ro.oplus.game.camera.support_1_0" "true"
     add_prop_v2 "ro.oplus.audio.quiet_start" "true"
     add_prop_v2 "debug.sf.oplus_display_trace.enable" "0"
+    add_prop_v2 "debug.sf.predict_hwc_composition_strategy" "1"
+    add_prop_v2 "ro.surface_flinger.use_content_detection_for_refresh_rate" "true"
+    add_prop_v2 "dalvik.vm.dex2oat-threads" "6"
+    add_prop_v2 "dalvik.vm.boot-dex2oat-threads" "8"
+    add_prop_v2 "dalvik.vm.background-dex2oat-threads" "4"
     add_prop_v2 "debug.oplus.systrace_enhance" "false"
     add_prop_v2 "ro.audio.voiplog.on" "false"
     add_prop_v2 "persist.device_config.runtime_native_boot.iorap_perfetto_enable" "false"
