@@ -182,6 +182,7 @@ ui_boot_dexopt="$(_port::lower "$(port_config_get ui_boot_dexopt true)")"
 logd_lite="$(_port::lower "$(port_config_get logd_lite true)")"
 enable_play_integrity_preset="$(_port::lower "$(port_config_get enable_play_integrity_preset true)")"
 susfs_module_repo="$(port_config_get susfs_module_repo 'dollbluesvanus0/android_kernel_common_oneplus_sm8450')"
+rezygisk_repo="$(port_config_get rezygisk_repo 'PerformanC/ReZygisk')"
 pif_repo="$(port_config_get pif_repo 'osm0sis/PlayIntegrityFork')"
 for _app_flag_name in install_via install_play_store install_kernelsu install_keyboard ui_boot_dexopt logd_lite enable_play_integrity_preset; do
     _app_flag_val="${!_app_flag_name}"
@@ -195,6 +196,7 @@ export PORT_UI_BOOT_DEXOPT="${PORT_UI_BOOT_DEXOPT:-${ui_boot_dexopt}}"
 export PORT_LOGD_LITE="${PORT_LOGD_LITE:-${logd_lite}}"
 export PORT_ENABLE_PI_PRESET="${PORT_ENABLE_PI_PRESET:-${enable_play_integrity_preset}}"
 export PORT_SUSFS_MODULE_REPO="${PORT_SUSFS_MODULE_REPO:-${susfs_module_repo}}"
+export PORT_REZYGISK_REPO="${PORT_REZYGISK_REPO:-${rezygisk_repo}}"
 export PORT_PIF_REPO="${PORT_PIF_REPO:-${pif_repo}}"
 if [[ "${repackext4}" == true ]]; then
     pack_type=EXT

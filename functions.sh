@@ -6090,6 +6090,7 @@ _port::stage_play_integrity_preset() {
     [[ -d "${image_root}/system_ext/etc" ]] || return 0
 
     local susfs_repo="${PORT_SUSFS_MODULE_REPO:-${susfs_module_repo:-dollbluesvanus0/android_kernel_common_oneplus_sm8450}}"
+    local rezygisk_repo_slug="${PORT_REZYGISK_REPO:-${rezygisk_repo:-PerformanC/ReZygisk}}"
     local pif_repo_slug="${PORT_PIF_REPO:-${pif_repo:-osm0sis/PlayIntegrityFork}}"
     local kernel_tag="${PORT_KERNEL_RELEASE_TAG:-${kernel_release_tag:-latest}}"
     local strict="${PORT_PI_STRICT:-false}"
@@ -6098,9 +6099,11 @@ _port::stage_play_integrity_preset() {
     mkdir -p "${preset_dir}" "$(dirname "${sh_file}")" "$(dirname "${rc_file}")" || return 1
 
     local staged_count=0
+    local staged_zips=()
     local spec mod_zip mod_tag
     for spec in \
         "susfs4ksu|ksu_module_susfs*.zip|${susfs_repo}|ksu_module_susfs[^\"]*\\.zip|ksu_module_susfs.zip" \
+        "ReZygisk|ReZygisk*.zip|${rezygisk_repo_slug}|ReZygisk-[^\"]*-release\\.zip|ReZygisk.zip" \
         "PlayIntegrityFork|PlayIntegrityFork*.zip|${pif_repo_slug}|PlayIntegrityFork[^\"]*\\.zip|PlayIntegrityFork.zip"; do
         IFS='|' read -r mod_label mod_glob mod_repo mod_regex mod_cache <<< "${spec}"
         mod_zip=""
@@ -6115,50 +6118,14 @@ _port::stage_play_integrity_preset() {
             continue
         fi
 
-        local extract_tmp
-        extract_tmp="$(mktemp -d "${TMPDIR:-/tmp}/ksu-mod.XXXXXX")" || return 1
-        if ! unzip -oq "${mod_zip}" -d "${extract_tmp}" >/dev/null 2>&1; then
-            rm -rf -- "${extract_tmp}"
-            if [[ "${strict}" == "true" ]]; then
-                return 1
-            fi
-            continue
-        fi
-        rm -rf -- "${extract_tmp}/META-INF"
-
         local mod_id=""
-        if [[ -f "${extract_tmp}/module.prop" ]]; then
-            mod_id="$(sed -n 's/^id=//p' "${extract_tmp}/module.prop" | tr -d '\r\n' | head -n1)"
-        fi
+        mod_id="$(unzip -p "${mod_zip}" module.prop 2>/dev/null | sed -n 's/^id=//p' | tr -d '\r\n' | head -n1)"
         mod_id="${mod_id//[^A-Za-z0-9._-]/_}"
         [[ -n "${mod_id}" ]] || mod_id="${mod_label}"
 
-        mkdir -p "${preset_dir}/${mod_id}" || {
-            rm -rf -- "${extract_tmp}"
-            return 1
-        }
-        cp -a "${extract_tmp}/." "${preset_dir}/${mod_id}/" || {
-            rm -rf -- "${extract_tmp}"
-            return 1
-        }
-        rm -rf -- "${extract_tmp}"
-
-        # Keep PlayIntegrityFork focused on device/fingerprint props while
-        # TEESimulator handles KeyMint attestation (avoid double spoofing).
-        local pif_cfg
-        for pif_cfg in "${preset_dir}/${mod_id}/custom.pif.prop" "${preset_dir}/${mod_id}/pif.prop"; do
-            if [[ -f "${pif_cfg}" ]]; then
-                if grep -q '^spoofProvider=' "${pif_cfg}" 2>/dev/null; then
-                    sed -i 's/^spoofProvider=.*/spoofProvider=0/' "${pif_cfg}" || return 1
-                else
-                    printf '\nspoofProvider=0\n' >> "${pif_cfg}" || return 1
-                fi
-            fi
-        done
-        if [[ -f "${preset_dir}/${mod_id}/custom.pif.json" ]]; then
-            sed -i 's/"spoofProvider"[[:space:]]*:[[:space:]]*true/"spoofProvider": false/g; s/"spoofProvider"[[:space:]]*:[[:space:]]*"1"/"spoofProvider": "0"/g' \
-                "${preset_dir}/${mod_id}/custom.pif.json" || return 1
-        fi
+        cp -f -- "${mod_zip}" "${preset_dir}/${mod_id}.zip" || return 1
+        chmod 0644 "${preset_dir}/${mod_id}.zip" 2>/dev/null || true
+        staged_zips+=("${preset_rel}/${mod_id}.zip")
         staged_count=$((staged_count + 1))
     done
 
@@ -6173,25 +6140,15 @@ _port::stage_play_integrity_preset() {
     _port::register_system_ext_entry "${image_root}" "system_ext/etc/ksu_preset" "u:object_r:system_file:s0" 0 0 0755
     _port::register_system_ext_entry "${image_root}" "${preset_rel}" "u:object_r:system_file:s0" 0 0 0755
 
-    local rel_entry mode
-    while IFS= read -r -d '' rel_entry; do
-        rel_entry="${rel_entry#${image_root}/}"
-        _port::register_system_ext_entry "${image_root}" "${rel_entry}" "u:object_r:system_file:s0" 0 0 0755
-    done < <(find "${preset_dir}" -mindepth 1 -type d -print0 2>/dev/null)
-
-    while IFS= read -r -d '' rel_entry; do
-        rel_entry="${rel_entry#${image_root}/}"
-        mode="0644"
-        case "${rel_entry}" in
-            *.sh|*/bin/*|*/tools/*|*/ksu_susfs*|*/sus_su*) mode="0755" ;;
-        esac
-        chmod "${mode}" "${image_root}/${rel_entry}" 2>/dev/null || true
-        _port::register_system_ext_entry "${image_root}" "${rel_entry}" "u:object_r:system_file:s0" 0 0 "${mode}"
-    done < <(find "${preset_dir}" -type f -print0 2>/dev/null)
+    local rel_entry
+    for rel_entry in "${staged_zips[@]}"; do
+        _port::register_system_ext_entry "${image_root}" "${rel_entry}" "u:object_r:system_file:s0" 0 0 0644
+    done
 
     cat <<'EOF' > "${sh_file}"
 #!/system/bin/sh
-# Deploy bundled KernelSU Play Integrity modules once after Format Data.
+# Install bundled KernelSU Play Integrity modules once via ksud module install
+# so each module's customize.sh runs cleanly (e.g. ksu_susfs bin, ReZygisk, PIF).
 MARKER="/data/adb/.coloros_port_pi_inited"
 LOG_FILE="/data/adb/coloros_port_pi_init.log"
 PRESET_DIR="/system_ext/etc/ksu_preset/modules"
@@ -6205,6 +6162,25 @@ log() {
 [ -d "${PRESET_DIR}" ] || exit 0
 [ -d /data/adb ] || mkdir -p /data/adb || exit 0
 
+KSUD=""
+_wait=0
+while [ "${_wait}" -lt 30 ]; do
+    for _cand in /data/adb/ksud /data/adb/ksu/bin/ksud; do
+        if [ -x "${_cand}" ]; then
+            KSUD="${_cand}"
+            break
+        fi
+    done
+    [ -n "${KSUD}" ] && break
+    sleep 3
+    _wait=$((_wait + 3))
+done
+
+if [ -z "${KSUD}" ]; then
+    log "ksud not found yet; skipping marker to retry on next boot"
+    exit 0
+fi
+
 if ! mkdir -p "${MODULES_DIR}" 2>>"${LOG_FILE}"; then
     log "ERROR: failed to create ${MODULES_DIR}"
     exit 1
@@ -6212,47 +6188,42 @@ fi
 chmod 0755 /data/adb "${MODULES_DIR}" 2>/dev/null || true
 
 failed=0
-for mod_src in "${PRESET_DIR}"/*; do
-    [ -d "${mod_src}" ] || continue
-    mod_id="${mod_src##*/}"
+for mod_zip in "${PRESET_DIR}"/*.zip; do
+    [ -f "${mod_zip}" ] || continue
+    mod_base="${mod_zip##*/}"
+    mod_id="${mod_base%.zip}"
     mod_dst="${MODULES_DIR}/${mod_id}"
     if [ ! -d "${mod_dst}" ]; then
-        if cp -af "${mod_src}" "${mod_dst}" 2>>"${LOG_FILE}" || cp -a "${mod_src}" "${mod_dst}" 2>>"${LOG_FILE}"; then
-            log "installed ${mod_id}"
+        if "${KSUD}" module install "${mod_zip}" >> "${LOG_FILE}" 2>&1; then
+            log "installed ${mod_id} via ksud"
         else
-            log "ERROR: failed to copy ${mod_id} to ${mod_dst}"
+            log "ERROR: failed to install ${mod_id} from ${mod_zip}"
             failed=$((failed + 1))
             continue
         fi
     else
         log "kept existing ${mod_id}"
     fi
-    find "${mod_dst}" -type d -exec chmod 0755 {} + 2>/dev/null || true
-    find "${mod_dst}" -type f -name '*.sh' -exec chmod 0755 {} + 2>/dev/null || true
-    for bin_dir in "${mod_dst}/bin" "${mod_dst}/tools"; do
-        if [ -d "${bin_dir}" ]; then
-            chmod -R 0755 "${bin_dir}" 2>/dev/null || true
-        fi
-    done
-    find "${mod_dst}" -maxdepth 2 -type f \( -name 'ksu_susfs*' -o -name 'sus_su*' \) -exec chmod 0755 {} + 2>/dev/null || true
 done
 
-for pif_dir in "${MODULES_DIR}"/*; do
-    [ -d "${pif_dir}" ] || continue
-    for pif_cfg in "${pif_dir}/custom.pif.prop" "${pif_dir}/pif.prop"; do
-        if [ -f "${pif_cfg}" ]; then
-            if grep -q '^spoofProvider=' "${pif_cfg}" 2>/dev/null; then
-                sed -i 's/^spoofProvider=.*/spoofProvider=0/' "${pif_cfg}" 2>/dev/null || true
-            else
-                printf '\nspoofProvider=0\n' >> "${pif_cfg}" 2>/dev/null || true
+if [ -d /system/oplus/teesim ] || [ -d /data/adb/modules/tricky_store ] || [ -d /data/adb/tricky_store ]; then
+    for pif_dir in "${MODULES_DIR}"/*; do
+        [ -d "${pif_dir}" ] || continue
+        for pif_cfg in "${pif_dir}/custom.pif.prop" "${pif_dir}/pif.prop"; do
+            if [ -f "${pif_cfg}" ]; then
+                if grep -q '^spoofProvider=' "${pif_cfg}" 2>/dev/null; then
+                    sed -i 's/^spoofProvider=.*/spoofProvider=0/' "${pif_cfg}" 2>/dev/null || true
+                else
+                    printf '\nspoofProvider=0\n' >> "${pif_cfg}" 2>/dev/null || true
+                fi
             fi
+        done
+        if [ -f "${pif_dir}/custom.pif.json" ]; then
+            sed -i 's/"spoofProvider"[[:space:]]*:[[:space:]]*true/"spoofProvider": false/g; s/"spoofProvider"[[:space:]]*:[[:space:]]*"1"/"spoofProvider": "0"/g' \
+                "${pif_dir}/custom.pif.json" 2>/dev/null || true
         fi
     done
-    if [ -f "${pif_dir}/custom.pif.json" ]; then
-        sed -i 's/"spoofProvider"[[:space:]]*:[[:space:]]*true/"spoofProvider": false/g; s/"spoofProvider"[[:space:]]*:[[:space:]]*"1"/"spoofProvider": "0"/g' \
-            "${pif_dir}/custom.pif.json" 2>/dev/null || true
-    fi
-done
+fi
 
 restorecon -R /data/adb >/dev/null 2>&1 || true
 if [ "${failed}" -eq 0 ]; then
@@ -6262,24 +6233,21 @@ if [ "${failed}" -eq 0 ]; then
         log "ERROR: failed to write marker ${MARKER}"
     fi
 else
-    log "ERROR: ${failed} module(s) failed to copy; marker not written"
+    log "ERROR: ${failed} module(s) failed to install; marker not written"
 fi
 EOF
     chmod 0755 "${sh_file}" 2>/dev/null || true
 
     cat <<'EOF' > "${rc_file}"
 service coloros_port_pi_init /system/bin/sh /system_ext/bin/coloros_port_pi_init.sh
-    class main
+    class late_start
     user root
     group root
     seclabel u:r:su:s0
     disabled
     oneshot
 
-on post-fs-data
-    start coloros_port_pi_init
-
-on property:sys.boot_completed=1
+on property:sys.boot_completed=1 && property:sys.user.0.ce_available=true
     start coloros_port_pi_init
 EOF
     chmod 0644 "${rc_file}" 2>/dev/null || true
