@@ -516,7 +516,9 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
                 'com.google.android.inputmethod.latin',
             ):
                 self.assertIn(pkg, ui_sh_text)
-            self.assertIn('seclabel u:r:shell:s0', ui_rc.read_text(encoding='utf-8'))
+            ui_rc_text = ui_rc.read_text(encoding='utf-8')
+            self.assertIn('user root', ui_rc_text)
+            self.assertIn('seclabel u:r:su:s0', ui_rc_text)
 
             se_ctx = (cfg / 'system_ext_file_contexts').read_text(encoding='utf-8')
             self.assertEqual(se_ctx.count('coloros_port_tuning\\.sh'), 1)
@@ -662,8 +664,10 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             self.assertIn('/system_ext/etc/ksu_preset/KernelSU.apk', ksu_sh.read_text(encoding='utf-8'))
             self.assertIn('.coloros_port_ksu_installed', ksu_sh.read_text(encoding='utf-8'))
             self.assertIn('pm install -r -d "${KSU_APK}"', ksu_sh.read_text(encoding='utf-8'))
-            self.assertIn('seclabel u:r:shell:s0', ksu_rc.read_text(encoding='utf-8'))
-            self.assertIn('property:sys.user.0.ce_available=true', ksu_rc.read_text(encoding='utf-8'))
+            ksu_rc_text = ksu_rc.read_text(encoding='utf-8')
+            self.assertIn('user root', ksu_rc_text)
+            self.assertIn('seclabel u:r:su:s0', ksu_rc_text)
+            self.assertIn('property:sys.user.0.ce_available=true', ksu_rc_text)
             se_ctx = (cfg / 'system_ext_file_contexts').read_text(encoding='utf-8')
             se_fs = (cfg / 'system_ext_fs_config').read_text(encoding='utf-8')
             self.assertIn('/system_ext/etc/ksu_preset/KernelSU\\.apk u:object_r:system_file:s0', se_ctx)

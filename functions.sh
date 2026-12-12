@@ -4882,9 +4882,9 @@ EOF
     cat <<'EOF' > "${rc_file}"
 service coloros_port_ui_dexopt /system/bin/sh /system_ext/bin/coloros_port_ui_dexopt.sh
     class late_start
-    user shell
-    group shell
-    seclabel u:r:shell:s0
+    user root
+    group root
+    seclabel u:r:su:s0
     disabled
     oneshot
 
@@ -5695,9 +5695,9 @@ EOF
     cat <<'EOF' > "${rc_file}"
 service coloros_port_ksu_install /system/bin/sh /system_ext/bin/coloros_port_ksu_install.sh
     class late_start
-    user shell
-    group shell
-    seclabel u:r:shell:s0
+    user root
+    group root
+    seclabel u:r:su:s0
     disabled
     oneshot
 
