@@ -6060,9 +6060,15 @@ _port::resolve_ksu_module_zip() {
         return 1
     fi
 
-    local owner="${repo_slug%%/*}"
-    local repo="${repo_slug#*/}"
-    if [[ -z "${owner}" || -z "${repo}" || "${owner}" == "${repo_slug}" ]]; then
+    local host_kind="github"
+    local clean_slug="${repo_slug}"
+    if [[ "${repo_slug}" == gitlab:* ]]; then
+        host_kind="gitlab"
+        clean_slug="${repo_slug#gitlab:}"
+    fi
+    local owner="${clean_slug%%/*}"
+    local repo="${clean_slug#*/}"
+    if [[ -z "${owner}" || -z "${repo}" || "${owner}" == "${clean_slug}" ]]; then
         yellow "无效的 KSU 模块仓库配置 (${label}): ${repo_slug}" \
             "Invalid KSU module repo (${label}): ${repo_slug}" >&2
         return 1
@@ -6071,7 +6077,12 @@ _port::resolve_ksu_module_zip() {
     mkdir -p "${cache_dir}" || return 1
     local doc_tmp dl_url=""
     doc_tmp="$(mktemp "${cache_dir}/.mod_release.XXXXXX")" || return 1
-    if _port::fetch_github_latest_release_doc "${owner}" "${repo}" "${doc_tmp}" "${release_tag}"; then
+    if [[ "${host_kind}" == "gitlab" ]]; then
+        local gl_url="https://gitlab.com/api/v4/projects/${owner}%2F${repo}/releases"
+        if curl -fsSL --connect-timeout 15 --max-time 60 --retry 2 --retry-delay 2 -o "${doc_tmp}" -- "${gl_url}" 2>/dev/null; then
+            dl_url="$(grep -oE "https://gitlab\.com/[^\"]*${asset_regex}" "${doc_tmp}" 2>/dev/null | head -n1 || true)"
+        fi
+    elif _port::fetch_github_latest_release_doc "${owner}" "${repo}" "${doc_tmp}" "${release_tag}"; then
         dl_url="$(_port::extract_github_asset_url "${doc_tmp}" "${owner}" "${repo}" "${asset_regex}" 2>/dev/null || true)"
     fi
     rm -f -- "${doc_tmp}"
@@ -6113,7 +6124,7 @@ _port::stage_play_integrity_preset() {
 
     local susfs_repo="${PORT_SUSFS_MODULE_REPO:-${susfs_module_repo:-dollbluesvanus0/android_kernel_common_oneplus_sm8450}}"
     local zygisk_repo_slug="${PORT_ZYGISK_REPO:-${zygisk_repo:-${PORT_REZYGISK_REPO:-Dr-TSNG/ZygiskNext}}}"
-    local pif_repo_slug="${PORT_PIF_REPO:-${pif_repo:-osm0sis/PlayIntegrityFork}}"
+    local pif_repo_slug="${PORT_PIF_REPO:-${pif_repo:-gitlab:Evokerr/AlwaysStrong}}"
     local kernel_tag="${PORT_KERNEL_RELEASE_TAG:-${kernel_release_tag:-latest}}"
     local strict="${PORT_PI_STRICT:-false}"
 
@@ -6126,7 +6137,7 @@ _port::stage_play_integrity_preset() {
     for spec in \
         "susfs4ksu|ksu_module_susfs*.zip|${susfs_repo}|ksu_module_susfs[^\"]*\\.zip|ksu_module_susfs.zip" \
         "ZygiskNext|Zygisk-Next*.zip|${zygisk_repo_slug}|Zygisk-Next-[^\"]*-release\\.zip|ZygiskNext.zip" \
-        "PlayIntegrityFork|PlayIntegrityFork*.zip|${pif_repo_slug}|PlayIntegrityFork[^\"]*\\.zip|PlayIntegrityFork.zip"; do
+        "AlwaysStrong|AlwaysStrong*.zip|${pif_repo_slug}|AlwaysStrong-v[0-9.]+\\.zip|AlwaysStrong.zip"; do
         IFS='|' read -r mod_label mod_glob mod_repo mod_regex mod_cache <<< "${spec}"
         mod_zip=""
         mod_tag=""
@@ -6170,7 +6181,7 @@ _port::stage_play_integrity_preset() {
     cat <<'EOF' > "${sh_file}"
 #!/system/bin/sh
 # Install bundled KernelSU Play Integrity modules once via ksud module install
-# so each module's customize.sh runs cleanly (e.g. ksu_susfs bin, Zygisk Next, PIF).
+# so each module's customize.sh runs cleanly (e.g. ksu_susfs bin, Zygisk Next, AlwaysStrong).
 MARKER="/data/adb/.coloros_port_pi_inited"
 LOG_FILE="/data/adb/coloros_port_pi_init.log"
 PRESET_DIR="/system_ext/etc/ksu_preset/modules"

@@ -183,7 +183,7 @@ logd_lite="$(_port::lower "$(port_config_get logd_lite true)")"
 enable_play_integrity_preset="$(_port::lower "$(port_config_get enable_play_integrity_preset true)")"
 susfs_module_repo="$(port_config_get susfs_module_repo 'dollbluesvanus0/android_kernel_common_oneplus_sm8450')"
 zygisk_repo="$(port_config_get zygisk_repo 'Dr-TSNG/ZygiskNext')"
-pif_repo="$(port_config_get pif_repo 'osm0sis/PlayIntegrityFork')"
+pif_repo="$(port_config_get pif_repo 'gitlab:Evokerr/AlwaysStrong')"
 for _app_flag_name in install_via install_play_store install_kernelsu install_keyboard ui_boot_dexopt logd_lite enable_play_integrity_preset; do
     _app_flag_val="${!_app_flag_name}"
     if [[ "${_app_flag_val}" != true && "${_app_flag_val}" != false ]]; then
