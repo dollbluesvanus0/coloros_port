@@ -701,22 +701,30 @@ _port::purge_stale_oat() {
     local target_dir oat_dir base_name stem
     target_dir="$(dirname -- "${target_file}")"
     oat_dir="${target_dir}/oat"
-    [[ -d "${oat_dir}" ]] || return 0
-
     base_name="$(basename -- "${target_file}")"
     stem="${base_name%.*}"
 
-    if [[ "${base_name}" == *.apk ]]; then
-        local other_apk
-        other_apk="$(find "${target_dir}" -maxdepth 1 -type f -name '*.apk' ! -name "${base_name}" -print -quit 2>/dev/null)"
-        if [[ -z "${other_apk}" ]]; then
-            rm -rf -- "${oat_dir}"
-            return 0
+    if [[ -d "${oat_dir}" ]]; then
+        if [[ "${base_name}" == *.apk ]]; then
+            local other_apk
+            other_apk="$(find "${target_dir}" -maxdepth 1 -type f -name '*.apk' ! -name "${base_name}" -print -quit 2>/dev/null)"
+            if [[ -z "${other_apk}" ]]; then
+                rm -rf -- "${oat_dir}"
+                return 0
+            fi
         fi
+
+        find "${oat_dir}" -type f -name "${stem}.*" -delete 2>/dev/null || true
+        find "${oat_dir}" -depth -type d -empty -delete 2>/dev/null || true
     fi
 
-    find "${oat_dir}" -type f -name "${stem}.*" -delete 2>/dev/null || true
-    find "${oat_dir}" -depth -type d -empty -delete 2>/dev/null || true
+    if [[ "${base_name}" == *.jar ]]; then
+        local abi_dir
+        for abi_dir in "${target_dir}" "${target_dir}/arm64" "${target_dir}/arm"; do
+            [[ -d "${abi_dir}" ]] || continue
+            find "${abi_dir}" -maxdepth 1 \( -type f -o -type l \) -name "boot-${stem}.*" -delete 2>/dev/null || true
+        done
+    fi
 }
 
 _port::install_patched_artifact() {
@@ -4934,45 +4942,54 @@ _port::stage_rom_optimizations() {
         cat <<'EOF' > "${sh_file}"
 #!/system/bin/sh
 # ColorOS Port delayed post-boot runtime tuning (uclamp, dynamic I/O, VM/sched, display trace).
-sleep 5
-
 write_val() {
     [ -w "$1" ] && printf '%s\n' "$2" > "$1" 2>/dev/null || true
 }
 
-# uclamp UI boost & background clamping
-write_val /dev/cpuctl/top-app/cpu.uclamp.min 10
-write_val /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 1
-for grp in display systemui touch; do
-    write_val "/dev/cpuctl/${grp}/cpu.uclamp.min" 15
-    write_val "/dev/cpuctl/${grp}/cpu.uclamp.latency_sensitive" 1
-done
-write_val /dev/cpuctl/foreground/cpu.uclamp.min 5
-write_val /dev/cpuctl/background/cpu.uclamp.max 40
-write_val /dev/cpuctl/dex2oat/cpu.uclamp.max 50
+apply_tuning() {
+    # uclamp UI boost & background clamping
+    write_val /dev/cpuctl/top-app/cpu.uclamp.min 10
+    write_val /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 1
+    for grp in display systemui touch; do
+        write_val "/dev/cpuctl/${grp}/cpu.uclamp.min" 15
+        write_val "/dev/cpuctl/${grp}/cpu.uclamp.latency_sensitive" 1
+    done
+    write_val /dev/cpuctl/foreground/cpu.uclamp.min 5
+    write_val /dev/cpuctl/background/cpu.uclamp.max 40
+    write_val /dev/cpuctl/dex2oat/cpu.uclamp.max 50
 
-# Dynamic block device I/O tuning (all dm-* and sd* queues)
-for q in /sys/block/dm-*/queue /sys/block/sd*/queue; do
-    [ -d "${q}" ] || continue
-    write_val "${q}/read_ahead_kb" 128
-    write_val "${q}/iostats" 0
-done
+    # Dynamic block device I/O tuning (all dm-* and sd* queues)
+    for q in /sys/block/dm-*/queue /sys/block/sd*/queue; do
+        [ -d "${q}" ] || continue
+        if [ -f "${q}/scheduler" ] && grep -q 'ssg' "${q}/scheduler" 2>/dev/null; then
+            write_val "${q}/scheduler" ssg
+        fi
+        write_val "${q}/read_ahead_kb" 128
+        write_val "${q}/iostats" 0
+    done
 
-# VM & scheduler sysctls
-write_val /proc/sys/vm/swappiness 60
-write_val /proc/sys/vm/page-cluster 0
-write_val /proc/sys/vm/vfs_cache_pressure 80
-write_val /proc/sys/vm/dirty_background_ratio 5
-write_val /proc/sys/vm/dirty_ratio 15
-write_val /proc/sys/vm/stat_interval 10
-write_val /proc/sys/vm/compaction_proactiveness 0
-write_val /proc/sys/vm/watermark_scale_factor 10
-write_val /proc/sys/kernel/sched_schedstats 0
-write_val /dev/memcg/apps/memory.swappiness 60
-write_val /dev/memcg/system/memory.swappiness 50
+    # VM & scheduler sysctls
+    write_val /proc/sys/vm/swappiness 60
+    write_val /proc/sys/vm/page-cluster 0
+    write_val /proc/sys/vm/vfs_cache_pressure 80
+    write_val /proc/sys/vm/dirty_background_ratio 5
+    write_val /proc/sys/vm/dirty_ratio 15
+    write_val /proc/sys/vm/stat_interval 10
+    write_val /proc/sys/vm/compaction_proactiveness 0
+    write_val /proc/sys/vm/watermark_scale_factor 10
+    write_val /proc/sys/kernel/sched_schedstats 0
+    write_val /dev/memcg/apps/memory.swappiness 60
+    write_val /dev/memcg/system/memory.swappiness 50
 
-# Disable Oplus SurfaceFlinger display tracing
-[ -x /system/bin/setprop ] && /system/bin/setprop debug.sf.oplus_display_trace.enable 0 2>/dev/null || true
+    # Disable Oplus SurfaceFlinger display tracing
+    [ -x /system/bin/setprop ] && /system/bin/setprop debug.sf.oplus_display_trace.enable 0 2>/dev/null || true
+}
+
+sleep 5
+apply_tuning
+# Re-apply after late vendor post-boot scripts (e.g. init.kernel.post_boot-taro.sh)
+sleep 10
+apply_tuning
 EOF
         chmod 0755 "${sh_file}" 2>/dev/null || true
 

@@ -484,6 +484,8 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
                 '/dev/cpuctl/background/cpu.uclamp.max 40',
                 '/dev/cpuctl/dex2oat/cpu.uclamp.max 50',
                 '/sys/block/dm-*/queue /sys/block/sd*/queue',
+                'write_val "${q}/scheduler" ssg',
+                'sleep 10',
                 '/proc/sys/vm/dirty_background_ratio 5',
                 '/proc/sys/vm/dirty_ratio 15',
                 '/proc/sys/vm/stat_interval 10',
@@ -1485,6 +1487,31 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             self.assertFalse(patched_foo.exists())
             self.assertFalse((shared_dir / 'oat' / 'arm64' / 'Foo.odex').exists())
             self.assertTrue((shared_dir / 'oat' / 'arm64' / 'Bar.odex').exists())
+
+            # 4. Boot-image artifacts for patched framework.jar must also be purged.
+            (fw_dir / 'arm64').mkdir(parents=True, exist_ok=True)
+            (fw_dir / 'arm').mkdir(parents=True, exist_ok=True)
+            framework_jar = fw_dir / 'framework.jar'
+            framework_jar.write_bytes(b'old-fw')
+            (fw_dir / 'boot-framework.vdex').write_bytes(b'vdex')
+            (fw_dir / 'arm64' / 'boot-framework.art').write_bytes(b'art64')
+            (fw_dir / 'arm64' / 'boot-framework.oat').write_bytes(b'oat64')
+            (fw_dir / 'arm' / 'boot-framework.oat').write_bytes(b'oat32')
+            (fw_dir / 'arm64' / 'boot.art').write_bytes(b'keep-boot-art')
+            patched_fw = cache / 'framework.jar'
+            patched_fw.write_bytes(b'patched-fw')
+            res_fw = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                _port::install_patched_artifact copy "{patched_fw.as_posix()}" "{framework_jar.as_posix()}" || exit 2
+                '''
+            )
+            self.assertEqual(res_fw.returncode, 0, res_fw.stdout + res_fw.stderr)
+            self.assertFalse((fw_dir / 'boot-framework.vdex').exists())
+            self.assertFalse((fw_dir / 'arm64' / 'boot-framework.art').exists())
+            self.assertFalse((fw_dir / 'arm64' / 'boot-framework.oat').exists())
+            self.assertFalse((fw_dir / 'arm' / 'boot-framework.oat').exists())
+            self.assertTrue((fw_dir / 'arm64' / 'boot.art').exists())
 
     def test_custom_kernel_and_recovery_staging(self):
         import zipfile
