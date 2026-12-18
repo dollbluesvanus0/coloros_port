@@ -6112,7 +6112,7 @@ _port::stage_play_integrity_preset() {
     [[ -d "${image_root}/system_ext/etc" ]] || return 0
 
     local susfs_repo="${PORT_SUSFS_MODULE_REPO:-${susfs_module_repo:-dollbluesvanus0/android_kernel_common_oneplus_sm8450}}"
-    local rezygisk_repo_slug="${PORT_REZYGISK_REPO:-${rezygisk_repo:-PerformanC/ReZygisk}}"
+    local zygisk_repo_slug="${PORT_ZYGISK_REPO:-${zygisk_repo:-${PORT_REZYGISK_REPO:-Dr-TSNG/ZygiskNext}}}"
     local pif_repo_slug="${PORT_PIF_REPO:-${pif_repo:-osm0sis/PlayIntegrityFork}}"
     local kernel_tag="${PORT_KERNEL_RELEASE_TAG:-${kernel_release_tag:-latest}}"
     local strict="${PORT_PI_STRICT:-false}"
@@ -6125,7 +6125,7 @@ _port::stage_play_integrity_preset() {
     local spec mod_zip mod_tag
     for spec in \
         "susfs4ksu|ksu_module_susfs*.zip|${susfs_repo}|ksu_module_susfs[^\"]*\\.zip|ksu_module_susfs.zip" \
-        "ReZygisk|ReZygisk*.zip|${rezygisk_repo_slug}|ReZygisk-[^\"]*-release\\.zip|ReZygisk.zip" \
+        "ZygiskNext|Zygisk-Next*.zip|${zygisk_repo_slug}|Zygisk-Next-[^\"]*-release\\.zip|ZygiskNext.zip" \
         "PlayIntegrityFork|PlayIntegrityFork*.zip|${pif_repo_slug}|PlayIntegrityFork[^\"]*\\.zip|PlayIntegrityFork.zip"; do
         IFS='|' read -r mod_label mod_glob mod_repo mod_regex mod_cache <<< "${spec}"
         mod_zip=""
@@ -6170,7 +6170,7 @@ _port::stage_play_integrity_preset() {
     cat <<'EOF' > "${sh_file}"
 #!/system/bin/sh
 # Install bundled KernelSU Play Integrity modules once via ksud module install
-# so each module's customize.sh runs cleanly (e.g. ksu_susfs bin, ReZygisk, PIF).
+# so each module's customize.sh runs cleanly (e.g. ksu_susfs bin, Zygisk Next, PIF).
 MARKER="/data/adb/.coloros_port_pi_inited"
 LOG_FILE="/data/adb/coloros_port_pi_init.log"
 PRESET_DIR="/system_ext/etc/ksu_preset/modules"

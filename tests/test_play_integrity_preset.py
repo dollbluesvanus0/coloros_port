@@ -38,9 +38,9 @@ class PlayIntegrityPresetTests(unittest.TestCase):
 
         self.assertIn('enable_play_integrity_preset=true', cfg)
         self.assertIn('susfs_module_repo=dollbluesvanus0/android_kernel_common_oneplus_sm8450', cfg)
-        self.assertIn('rezygisk_repo=PerformanC/ReZygisk', cfg)
+        self.assertIn('zygisk_repo=Dr-TSNG/ZygiskNext', cfg)
         self.assertIn('pif_repo=osm0sis/PlayIntegrityFork', cfg)
-        self.assertIn('PORT_REZYGISK_REPO', port_text)
+        self.assertIn('PORT_ZYGISK_REPO', port_text)
         self.assertIn('_port::stage_play_integrity_preset "build/portrom/images"', port_text)
         self.assertIn('**/keybox.xml', gitignore)
 
@@ -65,11 +65,11 @@ class PlayIntegrityPresetTests(unittest.TestCase):
                 },
             )
             _make_module_zip(
-                preset_src / 'ReZygisk-v1.0.0-release.zip',
+                preset_src / 'Zygisk-Next-1.5.3-release.zip',
                 {
                     'META-INF/com/google/android/update-binary': b'#!/sbin/sh\n',
-                    'module.prop': 'id=rezygisk\nname=ReZygisk\n',
-                    'customize.sh': '#!/system/bin/sh\necho rezygisk\n',
+                    'module.prop': 'id=zygisksu\nname=Zygisk Next\n',
+                    'customize.sh': '#!/system/bin/sh\necho zygisksu\n',
                 },
             )
             _make_module_zip(
@@ -94,10 +94,10 @@ class PlayIntegrityPresetTests(unittest.TestCase):
 
             mods = port / 'system_ext' / 'etc' / 'ksu_preset' / 'modules'
             self.assertTrue((mods / 'susfs4ksu.zip').is_file())
-            self.assertTrue((mods / 'rezygisk.zip').is_file())
+            self.assertTrue((mods / 'zygisksu.zip').is_file())
             self.assertTrue((mods / 'PlayIntegrityFork.zip').is_file())
             self.assertTrue(zipfile.is_zipfile(mods / 'susfs4ksu.zip'))
-            self.assertTrue(zipfile.is_zipfile(mods / 'rezygisk.zip'))
+            self.assertTrue(zipfile.is_zipfile(mods / 'zygisksu.zip'))
             self.assertTrue(zipfile.is_zipfile(mods / 'PlayIntegrityFork.zip'))
 
             pi_sh = port / 'system_ext' / 'bin' / 'coloros_port_pi_init.sh'
@@ -124,7 +124,7 @@ class PlayIntegrityPresetTests(unittest.TestCase):
             se_ctx = (cfg / 'system_ext_file_contexts').read_text(encoding='utf-8')
             se_fs = (cfg / 'system_ext_fs_config').read_text(encoding='utf-8')
             self.assertIn('system_ext/etc/ksu_preset/modules/susfs4ksu.zip 0 0 0644', se_fs)
-            self.assertIn('system_ext/etc/ksu_preset/modules/rezygisk.zip 0 0 0644', se_fs)
+            self.assertIn('system_ext/etc/ksu_preset/modules/zygisksu.zip 0 0 0644', se_fs)
             self.assertIn('system_ext/etc/ksu_preset/modules/PlayIntegrityFork.zip 0 0 0644', se_fs)
             self.assertIn('system_ext/bin/coloros_port_pi_init.sh 0 2000 0755', se_fs)
             self.assertIn('coloros_port_pi_init\\.rc', se_ctx)
@@ -180,8 +180,8 @@ class PlayIntegrityPresetTests(unittest.TestCase):
 
             susfs_zip = root / 'ksu_module_susfs.zip'
             _make_module_zip(susfs_zip, {'module.prop': 'id=susfs4ksu\n'})
-            rezygisk_zip = root / 'ReZygisk-v1.0.0-release.zip'
-            _make_module_zip(rezygisk_zip, {'module.prop': 'id=rezygisk\n'})
+            rezygisk_zip = root / 'Zygisk-Next-1.5.3-release.zip'
+            _make_module_zip(rezygisk_zip, {'module.prop': 'id=zygisksu\n'})
             pif_zip = root / 'PlayIntegrityFork.zip'
             _make_module_zip(pif_zip, {'module.prop': 'id=PlayIntegrityFork\n', 'custom.pif.prop': 'spoofProvider=1\n'})
 
@@ -218,11 +218,11 @@ class PlayIntegrityPresetTests(unittest.TestCase):
                             cp -f "{susfs_zip.as_posix()}" "$out"
                             return 0
                             ;;
-                        "https://api.github.com/repos/PerformanC/ReZygisk/releases/latest")
-                            printf '{{"assets":[{{"browser_download_url":"https://github.com/PerformanC/ReZygisk/releases/download/v1.0.0/ReZygisk-v1.0.0-debug.zip"}},{{"browser_download_url":"https://github.com/PerformanC/ReZygisk/releases/download/v1.0.0/ReZygisk-v1.0.0-release.zip"}}]}}\n' > "$out"
+                        "https://api.github.com/repos/Dr-TSNG/ZygiskNext/releases/latest")
+                            printf '{{"assets":[{{"browser_download_url":"https://github.com/Dr-TSNG/ZygiskNext/releases/download/v1.0.0/Zygisk-Next-1.5.3-debug.zip"}},{{"browser_download_url":"https://github.com/Dr-TSNG/ZygiskNext/releases/download/v1.0.0/Zygisk-Next-1.5.3-release.zip"}}]}}\n' > "$out"
                             return 0
                             ;;
-                        "https://github.com/PerformanC/ReZygisk/releases/download/v1.0.0/ReZygisk-v1.0.0-release.zip")
+                        "https://github.com/Dr-TSNG/ZygiskNext/releases/download/v1.0.0/Zygisk-Next-1.5.3-release.zip")
                             cp -f "{rezygisk_zip.as_posix()}" "$out"
                             return 0
                             ;;
@@ -248,7 +248,7 @@ class PlayIntegrityPresetTests(unittest.TestCase):
                 urls,
             )
             self.assertIn(
-                'https://api.github.com/repos/PerformanC/ReZygisk/releases/latest',
+                'https://api.github.com/repos/Dr-TSNG/ZygiskNext/releases/latest',
                 urls,
             )
             self.assertIn(
@@ -257,7 +257,7 @@ class PlayIntegrityPresetTests(unittest.TestCase):
             )
             self.assertTrue((root / 'assets' / 'preinstall' / 'ksu_module_susfs-v5.10.274-sync.zip').is_file())
             self.assertTrue((port / 'system_ext' / 'etc' / 'ksu_preset' / 'modules' / 'susfs4ksu.zip').is_file())
-            self.assertTrue((port / 'system_ext' / 'etc' / 'ksu_preset' / 'modules' / 'rezygisk.zip').is_file())
+            self.assertTrue((port / 'system_ext' / 'etc' / 'ksu_preset' / 'modules' / 'zygisksu.zip').is_file())
             self.assertTrue((port / 'system_ext' / 'etc' / 'ksu_preset' / 'modules' / 'PlayIntegrityFork.zip').is_file())
 
     def test_stage_patch_teesim_seeds_keybox_and_runtime_dir(self):
