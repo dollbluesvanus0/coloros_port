@@ -138,10 +138,7 @@ my_stock/priv-app/GlobalSearch
 my_stock/priv-app/LockAssistant
 product/priv-app/MyDevices
 product/priv-app/AccessoryFramework
-product/app/MCS
 product/priv-app/UMS
-product/priv-app/Metis
-system_ext/priv-app/DeepThinker
 odm/app/EidService_V2
 system_ext/app/EidService
 system_ext/app/SoterService
