@@ -4892,7 +4892,7 @@ service coloros_port_ui_dexopt /system/bin/sh /system_ext/bin/coloros_port_ui_de
     class late_start
     user root
     group root
-    seclabel u:r:su:s0
+    seclabel u:r:ksu:s0
     disabled
     oneshot
 
@@ -4999,7 +4999,7 @@ service coloros_port_tuning /system/bin/sh /system_ext/bin/coloros_port_tuning.s
     class late_start
     user root
     group root
-    seclabel u:r:su:s0
+    seclabel u:r:ksu:s0
     disabled
     oneshot
 
@@ -5719,7 +5719,7 @@ service coloros_port_ksu_install /system/bin/sh /system_ext/bin/coloros_port_ksu
     class late_start
     user root
     group root
-    seclabel u:r:su:s0
+    seclabel u:r:ksu:s0
     disabled
     oneshot
 
@@ -6265,7 +6265,7 @@ service coloros_port_pi_init /system/bin/sh /system_ext/bin/coloros_port_pi_init
     class late_start
     user root
     group root
-    seclabel u:r:su:s0
+    seclabel u:r:ksu:s0
     disabled
     oneshot
 

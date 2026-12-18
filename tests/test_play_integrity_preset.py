@@ -119,7 +119,7 @@ class PlayIntegrityPresetTests(unittest.TestCase):
             self.assertNotIn('on post-fs-data', pi_rc_text)
             self.assertIn('property:sys.boot_completed=1 && property:sys.user.0.ce_available=true', pi_rc_text)
             self.assertIn('user root', pi_rc_text)
-            self.assertIn('seclabel u:r:su:s0', pi_rc_text)
+            self.assertIn('seclabel u:r:ksu:s0', pi_rc_text)
 
             se_ctx = (cfg / 'system_ext_file_contexts').read_text(encoding='utf-8')
             se_fs = (cfg / 'system_ext_fs_config').read_text(encoding='utf-8')
