@@ -139,15 +139,11 @@ my_stock/priv-app/LockAssistant
 product/priv-app/MyDevices
 product/priv-app/AccessoryFramework
 product/priv-app/UMS
-odm/app/EidService_V2
 system_ext/app/EidService
 system_ext/app/SoterService
 system_ext/app/WapiCertManage
 product/priv-app/DeviceIntegrationService
-system/app/CrossDeviceServiceBroker
 product/app/Karaoke
-system/app/Traceur
-system/app/EasterEgg
 product/app/AIMemory
 product/app/AIWidgets
 product/app/AIWriter
