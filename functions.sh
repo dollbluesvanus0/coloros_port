@@ -5636,17 +5636,22 @@ _port::install_preinstalled_apps() {
                             rm -f -- "${kb_apk}"
                         fi
                     else
-                        blue "从 APKMirror 下载 Gboard 键盘 APK..." "Downloading Gboard APK from APKMirror..."
-                        if ! _port::download_apkmirror_apk "gboard" "${kb_apk}" 5000000 "${target_sdk}" || ! _port::is_valid_ime_apk "${kb_apk}"; then
+                        local kb_release_url="${PORT_KEYBOARD_RELEASE_URL:-https://github.com/dollbluesvanus0/coloros_port/releases/download/preinstalled-apps/Gboard.apk}"
+                        blue "从 GitHub Release 下载 Gboard 键盘 APK..." "Downloading Gboard APK from GitHub Release..."
+                        if ! _port::download_valid_apk "${kb_release_url}" "${kb_apk}" 5000000 || ! _port::is_valid_ime_apk "${kb_apk}"; then
                             rm -f -- "${kb_apk}"
-                            yellow "APKMirror 下载 Gboard 失败，尝试 APKPure..." \
-                                "APKMirror Gboard download failed; trying APKPure..."
-                            if ! _port::download_apk_from_mirrors "${kb_apk}" 5000000 "https://d.apkpure.com/b/APK/com.google.android.inputmethod.latin?version=latest" || ! _port::is_valid_ime_apk "${kb_apk}"; then
-                                if [[ -f "${kb_apk}" ]]; then
-                                    yellow "下载的 Gboard APK 无效（缺少 InputMethod 服务），已丢弃" \
-                                        "Downloaded Gboard APK is invalid (missing InputMethod service); discarding"
-                                fi
+                            blue "从 APKMirror 下载 Gboard 键盘 APK..." "Downloading Gboard APK from APKMirror..."
+                            if ! _port::download_apkmirror_apk "gboard" "${kb_apk}" 5000000 "${target_sdk}" || ! _port::is_valid_ime_apk "${kb_apk}"; then
                                 rm -f -- "${kb_apk}"
+                                yellow "APKMirror 下载 Gboard 失败，尝试 APKPure..." \
+                                    "APKMirror Gboard download failed; trying APKPure..."
+                                if ! _port::download_apk_from_mirrors "${kb_apk}" 5000000 "https://d.apkpure.com/b/APK/com.google.android.inputmethod.latin?version=latest" || ! _port::is_valid_ime_apk "${kb_apk}"; then
+                                    if [[ -f "${kb_apk}" ]]; then
+                                        yellow "下载的 Gboard APK 无效（缺少 InputMethod 服务），已丢弃" \
+                                            "Downloaded Gboard APK is invalid (missing InputMethod service); discarding"
+                                    fi
+                                    rm -f -- "${kb_apk}"
+                                fi
                             fi
                         fi
                     fi
