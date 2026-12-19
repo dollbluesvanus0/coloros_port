@@ -701,22 +701,30 @@ _port::purge_stale_oat() {
     local target_dir oat_dir base_name stem
     target_dir="$(dirname -- "${target_file}")"
     oat_dir="${target_dir}/oat"
-    [[ -d "${oat_dir}" ]] || return 0
-
     base_name="$(basename -- "${target_file}")"
     stem="${base_name%.*}"
 
-    if [[ "${base_name}" == *.apk ]]; then
-        local other_apk
-        other_apk="$(find "${target_dir}" -maxdepth 1 -type f -name '*.apk' ! -name "${base_name}" -print -quit 2>/dev/null)"
-        if [[ -z "${other_apk}" ]]; then
-            rm -rf -- "${oat_dir}"
-            return 0
+    if [[ -d "${oat_dir}" ]]; then
+        if [[ "${base_name}" == *.apk ]]; then
+            local other_apk
+            other_apk="$(find "${target_dir}" -maxdepth 1 -type f -name '*.apk' ! -name "${base_name}" -print -quit 2>/dev/null)"
+            if [[ -z "${other_apk}" ]]; then
+                rm -rf -- "${oat_dir}"
+                return 0
+            fi
         fi
+
+        find "${oat_dir}" -type f -name "${stem}.*" -delete 2>/dev/null || true
+        find "${oat_dir}" -depth -type d -empty -delete 2>/dev/null || true
     fi
 
-    find "${oat_dir}" -type f -name "${stem}.*" -delete 2>/dev/null || true
-    find "${oat_dir}" -depth -type d -empty -delete 2>/dev/null || true
+    if [[ "${base_name}" == *.jar ]]; then
+        local abi_dir
+        for abi_dir in "${target_dir}" "${target_dir}/arm64" "${target_dir}/arm"; do
+            [[ -d "${abi_dir}" ]] || continue
+            find "${abi_dir}" -maxdepth 1 \( -type f -o -type l \) -name "boot-${stem}.*" -delete 2>/dev/null || true
+        done
+    fi
 }
 
 _port::install_patched_artifact() {
@@ -4884,7 +4892,7 @@ service coloros_port_ui_dexopt /system/bin/sh /system_ext/bin/coloros_port_ui_de
     class late_start
     user root
     group root
-    seclabel u:r:su:s0
+    seclabel u:r:ksu:s0
     disabled
     oneshot
 
@@ -4934,45 +4942,54 @@ _port::stage_rom_optimizations() {
         cat <<'EOF' > "${sh_file}"
 #!/system/bin/sh
 # ColorOS Port delayed post-boot runtime tuning (uclamp, dynamic I/O, VM/sched, display trace).
-sleep 5
-
 write_val() {
     [ -w "$1" ] && printf '%s\n' "$2" > "$1" 2>/dev/null || true
 }
 
-# uclamp UI boost & background clamping
-write_val /dev/cpuctl/top-app/cpu.uclamp.min 10
-write_val /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 1
-for grp in display systemui touch; do
-    write_val "/dev/cpuctl/${grp}/cpu.uclamp.min" 15
-    write_val "/dev/cpuctl/${grp}/cpu.uclamp.latency_sensitive" 1
-done
-write_val /dev/cpuctl/foreground/cpu.uclamp.min 5
-write_val /dev/cpuctl/background/cpu.uclamp.max 40
-write_val /dev/cpuctl/dex2oat/cpu.uclamp.max 50
+apply_tuning() {
+    # uclamp UI boost & background clamping
+    write_val /dev/cpuctl/top-app/cpu.uclamp.min 10
+    write_val /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 1
+    for grp in display systemui touch; do
+        write_val "/dev/cpuctl/${grp}/cpu.uclamp.min" 15
+        write_val "/dev/cpuctl/${grp}/cpu.uclamp.latency_sensitive" 1
+    done
+    write_val /dev/cpuctl/foreground/cpu.uclamp.min 5
+    write_val /dev/cpuctl/background/cpu.uclamp.max 40
+    write_val /dev/cpuctl/dex2oat/cpu.uclamp.max 50
 
-# Dynamic block device I/O tuning (all dm-* and sd* queues)
-for q in /sys/block/dm-*/queue /sys/block/sd*/queue; do
-    [ -d "${q}" ] || continue
-    write_val "${q}/read_ahead_kb" 128
-    write_val "${q}/iostats" 0
-done
+    # Dynamic block device I/O tuning (all dm-* and sd* queues)
+    for q in /sys/block/dm-*/queue /sys/block/sd*/queue; do
+        [ -d "${q}" ] || continue
+        if [ -f "${q}/scheduler" ] && grep -q 'ssg' "${q}/scheduler" 2>/dev/null; then
+            write_val "${q}/scheduler" ssg
+        fi
+        write_val "${q}/read_ahead_kb" 128
+        write_val "${q}/iostats" 0
+    done
 
-# VM & scheduler sysctls
-write_val /proc/sys/vm/swappiness 60
-write_val /proc/sys/vm/page-cluster 0
-write_val /proc/sys/vm/vfs_cache_pressure 80
-write_val /proc/sys/vm/dirty_background_ratio 5
-write_val /proc/sys/vm/dirty_ratio 15
-write_val /proc/sys/vm/stat_interval 10
-write_val /proc/sys/vm/compaction_proactiveness 0
-write_val /proc/sys/vm/watermark_scale_factor 10
-write_val /proc/sys/kernel/sched_schedstats 0
-write_val /dev/memcg/apps/memory.swappiness 60
-write_val /dev/memcg/system/memory.swappiness 50
+    # VM & scheduler sysctls
+    write_val /proc/sys/vm/swappiness 60
+    write_val /proc/sys/vm/page-cluster 0
+    write_val /proc/sys/vm/vfs_cache_pressure 80
+    write_val /proc/sys/vm/dirty_background_ratio 5
+    write_val /proc/sys/vm/dirty_ratio 15
+    write_val /proc/sys/vm/stat_interval 10
+    write_val /proc/sys/vm/compaction_proactiveness 0
+    write_val /proc/sys/vm/watermark_scale_factor 10
+    write_val /proc/sys/kernel/sched_schedstats 0
+    write_val /dev/memcg/apps/memory.swappiness 60
+    write_val /dev/memcg/system/memory.swappiness 50
 
-# Disable Oplus SurfaceFlinger display tracing
-[ -x /system/bin/setprop ] && /system/bin/setprop debug.sf.oplus_display_trace.enable 0 2>/dev/null || true
+    # Disable Oplus SurfaceFlinger display tracing
+    [ -x /system/bin/setprop ] && /system/bin/setprop debug.sf.oplus_display_trace.enable 0 2>/dev/null || true
+}
+
+sleep 5
+apply_tuning
+# Re-apply after late vendor post-boot scripts (e.g. init.kernel.post_boot-taro.sh)
+sleep 10
+apply_tuning
 EOF
         chmod 0755 "${sh_file}" 2>/dev/null || true
 
@@ -4982,7 +4999,7 @@ service coloros_port_tuning /system/bin/sh /system_ext/bin/coloros_port_tuning.s
     class late_start
     user root
     group root
-    seclabel u:r:su:s0
+    seclabel u:r:ksu:s0
     disabled
     oneshot
 
@@ -5619,17 +5636,22 @@ _port::install_preinstalled_apps() {
                             rm -f -- "${kb_apk}"
                         fi
                     else
-                        blue "从 APKMirror 下载 Gboard 键盘 APK..." "Downloading Gboard APK from APKMirror..."
-                        if ! _port::download_apkmirror_apk "gboard" "${kb_apk}" 5000000 "${target_sdk}" || ! _port::is_valid_ime_apk "${kb_apk}"; then
+                        local kb_release_url="${PORT_KEYBOARD_RELEASE_URL:-https://github.com/dollbluesvanus0/coloros_port/releases/download/preinstalled-apps/Gboard.apk}"
+                        blue "从 GitHub Release 下载 Gboard 键盘 APK..." "Downloading Gboard APK from GitHub Release..."
+                        if ! _port::download_valid_apk "${kb_release_url}" "${kb_apk}" 5000000 || ! _port::is_valid_ime_apk "${kb_apk}"; then
                             rm -f -- "${kb_apk}"
-                            yellow "APKMirror 下载 Gboard 失败，尝试 APKPure..." \
-                                "APKMirror Gboard download failed; trying APKPure..."
-                            if ! _port::download_apk_from_mirrors "${kb_apk}" 5000000 "https://d.apkpure.com/b/APK/com.google.android.inputmethod.latin?version=latest" || ! _port::is_valid_ime_apk "${kb_apk}"; then
-                                if [[ -f "${kb_apk}" ]]; then
-                                    yellow "下载的 Gboard APK 无效（缺少 InputMethod 服务），已丢弃" \
-                                        "Downloaded Gboard APK is invalid (missing InputMethod service); discarding"
-                                fi
+                            blue "从 APKMirror 下载 Gboard 键盘 APK..." "Downloading Gboard APK from APKMirror..."
+                            if ! _port::download_apkmirror_apk "gboard" "${kb_apk}" 5000000 "${target_sdk}" || ! _port::is_valid_ime_apk "${kb_apk}"; then
                                 rm -f -- "${kb_apk}"
+                                yellow "APKMirror 下载 Gboard 失败，尝试 APKPure..." \
+                                    "APKMirror Gboard download failed; trying APKPure..."
+                                if ! _port::download_apk_from_mirrors "${kb_apk}" 5000000 "https://d.apkpure.com/b/APK/com.google.android.inputmethod.latin?version=latest" || ! _port::is_valid_ime_apk "${kb_apk}"; then
+                                    if [[ -f "${kb_apk}" ]]; then
+                                        yellow "下载的 Gboard APK 无效（缺少 InputMethod 服务），已丢弃" \
+                                            "Downloaded Gboard APK is invalid (missing InputMethod service); discarding"
+                                    fi
+                                    rm -f -- "${kb_apk}"
+                                fi
                             fi
                         fi
                     fi
@@ -5697,7 +5719,7 @@ service coloros_port_ksu_install /system/bin/sh /system_ext/bin/coloros_port_ksu
     class late_start
     user root
     group root
-    seclabel u:r:su:s0
+    seclabel u:r:ksu:s0
     disabled
     oneshot
 
@@ -6038,9 +6060,15 @@ _port::resolve_ksu_module_zip() {
         return 1
     fi
 
-    local owner="${repo_slug%%/*}"
-    local repo="${repo_slug#*/}"
-    if [[ -z "${owner}" || -z "${repo}" || "${owner}" == "${repo_slug}" ]]; then
+    local host_kind="github"
+    local clean_slug="${repo_slug}"
+    if [[ "${repo_slug}" == gitlab:* ]]; then
+        host_kind="gitlab"
+        clean_slug="${repo_slug#gitlab:}"
+    fi
+    local owner="${clean_slug%%/*}"
+    local repo="${clean_slug#*/}"
+    if [[ -z "${owner}" || -z "${repo}" || "${owner}" == "${clean_slug}" ]]; then
         yellow "无效的 KSU 模块仓库配置 (${label}): ${repo_slug}" \
             "Invalid KSU module repo (${label}): ${repo_slug}" >&2
         return 1
@@ -6049,7 +6077,12 @@ _port::resolve_ksu_module_zip() {
     mkdir -p "${cache_dir}" || return 1
     local doc_tmp dl_url=""
     doc_tmp="$(mktemp "${cache_dir}/.mod_release.XXXXXX")" || return 1
-    if _port::fetch_github_latest_release_doc "${owner}" "${repo}" "${doc_tmp}" "${release_tag}"; then
+    if [[ "${host_kind}" == "gitlab" ]]; then
+        local gl_url="https://gitlab.com/api/v4/projects/${owner}%2F${repo}/releases"
+        if curl -fsSL --connect-timeout 15 --max-time 60 --retry 2 --retry-delay 2 -o "${doc_tmp}" -- "${gl_url}" 2>/dev/null; then
+            dl_url="$(grep -oE "https://gitlab\.com/[^\"]*${asset_regex}" "${doc_tmp}" 2>/dev/null | head -n1 || true)"
+        fi
+    elif _port::fetch_github_latest_release_doc "${owner}" "${repo}" "${doc_tmp}" "${release_tag}"; then
         dl_url="$(_port::extract_github_asset_url "${doc_tmp}" "${owner}" "${repo}" "${asset_regex}" 2>/dev/null || true)"
     fi
     rm -f -- "${doc_tmp}"
@@ -6090,8 +6123,8 @@ _port::stage_play_integrity_preset() {
     [[ -d "${image_root}/system_ext/etc" ]] || return 0
 
     local susfs_repo="${PORT_SUSFS_MODULE_REPO:-${susfs_module_repo:-dollbluesvanus0/android_kernel_common_oneplus_sm8450}}"
-    local rezygisk_repo_slug="${PORT_REZYGISK_REPO:-${rezygisk_repo:-PerformanC/ReZygisk}}"
-    local pif_repo_slug="${PORT_PIF_REPO:-${pif_repo:-osm0sis/PlayIntegrityFork}}"
+    local zygisk_repo_slug="${PORT_ZYGISK_REPO:-${zygisk_repo:-${PORT_REZYGISK_REPO:-Dr-TSNG/ZygiskNext}}}"
+    local pif_repo_slug="${PORT_PIF_REPO:-${pif_repo:-gitlab:Evokerr/AlwaysStrong}}"
     local kernel_tag="${PORT_KERNEL_RELEASE_TAG:-${kernel_release_tag:-latest}}"
     local strict="${PORT_PI_STRICT:-false}"
 
@@ -6103,8 +6136,8 @@ _port::stage_play_integrity_preset() {
     local spec mod_zip mod_tag
     for spec in \
         "susfs4ksu|ksu_module_susfs*.zip|${susfs_repo}|ksu_module_susfs[^\"]*\\.zip|ksu_module_susfs.zip" \
-        "ReZygisk|ReZygisk*.zip|${rezygisk_repo_slug}|ReZygisk-[^\"]*-release\\.zip|ReZygisk.zip" \
-        "PlayIntegrityFork|PlayIntegrityFork*.zip|${pif_repo_slug}|PlayIntegrityFork[^\"]*\\.zip|PlayIntegrityFork.zip"; do
+        "ZygiskNext|Zygisk-Next*.zip|${zygisk_repo_slug}|Zygisk-Next-[^\"]*-release\\.zip|ZygiskNext.zip" \
+        "AlwaysStrong|AlwaysStrong*.zip|${pif_repo_slug}|AlwaysStrong-v[0-9.]+\\.zip|AlwaysStrong.zip"; do
         IFS='|' read -r mod_label mod_glob mod_repo mod_regex mod_cache <<< "${spec}"
         mod_zip=""
         mod_tag=""
@@ -6148,7 +6181,7 @@ _port::stage_play_integrity_preset() {
     cat <<'EOF' > "${sh_file}"
 #!/system/bin/sh
 # Install bundled KernelSU Play Integrity modules once via ksud module install
-# so each module's customize.sh runs cleanly (e.g. ksu_susfs bin, ReZygisk, PIF).
+# so each module's customize.sh runs cleanly (e.g. ksu_susfs bin, Zygisk Next, AlwaysStrong).
 MARKER="/data/adb/.coloros_port_pi_inited"
 LOG_FILE="/data/adb/coloros_port_pi_init.log"
 PRESET_DIR="/system_ext/etc/ksu_preset/modules"
@@ -6243,7 +6276,7 @@ service coloros_port_pi_init /system/bin/sh /system_ext/bin/coloros_port_pi_init
     class late_start
     user root
     group root
-    seclabel u:r:su:s0
+    seclabel u:r:ksu:s0
     disabled
     oneshot
 

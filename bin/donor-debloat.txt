@@ -136,3 +136,16 @@ my_stock/app/AssistantScreen
 my_stock/app/DigitalWellBeing
 my_stock/priv-app/GlobalSearch
 my_stock/priv-app/LockAssistant
+product/priv-app/MyDevices
+product/priv-app/AccessoryFramework
+product/priv-app/UMS
+system_ext/app/EidService
+system_ext/app/SoterService
+system_ext/app/WapiCertManage
+product/priv-app/DeviceIntegrationService
+product/app/Karaoke
+product/app/AIMemory
+product/app/AIWidgets
+product/app/AIWriter
+product/app/OVoiceManagerSkillService
+product/priv-app/OVoiceManagerService
