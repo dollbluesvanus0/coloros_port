@@ -7049,8 +7049,12 @@ _port::resolve_ota_pre_device() {
         return 0
     fi
     case "${detected}" in
-        # Unified ferrarri custom recoveries (OrangeFox/TWRP) report RED8ACL1 on CN RMX3300 (RE547F).
-        RE547F) printf 'RED8ACL1\n' ;;
+        # Accept all Realme GT 2 Pro (RMX3300 CN / RMX3301 Global/EU/IN/RU) stock and
+        # custom recovery (OrangeFox/TWRP/Lineage) identifiers. AOSP install.cpp splits
+        # pre-device on '|', and TWRP/OrangeFox split on '[,|]'.
+        RE547F|RED8ACL1|RMX3300|RMX3301|ferrarri|ferrari)
+            printf 'RED8ACL1|RE547F|RMX3300|RMX3301|ferrarri|ferrari\n'
+            ;;
         *) printf '%s\n' "${detected}" ;;
     esac
 }

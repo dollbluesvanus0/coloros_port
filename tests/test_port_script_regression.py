@@ -1036,11 +1036,11 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
                 for line in out_override.read_text(encoding='utf-8').splitlines()
                 if '=' in line
             )
-            self.assertEqual(meta_default['pre-device'], 'RED8ACL1')
+            self.assertEqual(meta_default['pre-device'], 'RED8ACL1|RE547F|RMX3300|RMX3301|ferrarri|ferrari')
             self.assertEqual(meta_override['pre-device'], 'RE547F')
 
     def test_get_super_size_includes_realme_gt2_pro(self):
-        for dev in ('RE547F', 'RED8ACL1', 'RMX3300', 'RMX3301'):
+        for dev in ('RE547F', 'RED8ACL1', 'RMX3300', 'RMX3301', 'ferrarri', 'ferrari'):
             res = self.run_bash(f'bash bin/getSuperSize.sh "{dev}"')
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertEqual(res.stdout.strip(), '11274289152', dev)

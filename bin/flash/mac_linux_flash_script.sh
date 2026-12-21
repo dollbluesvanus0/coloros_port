@@ -136,8 +136,23 @@ if [ "$userspace" = "yes" ]; then
 	fi
 fi
 
+is_gt2pro_id() {
+	case "$1" in
+		RE547F|re547f|RED8ACL1|red8acl1|RMX3300|rmx3300|RMX3301|rmx3301|ferrarri|ferrari|FERRARRI|FERRARI) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
 device_product="$(get_fb_var product)"
-if [ "$device_product" != "device_code" ]; then
+device_matched=false
+if [ -n "$device_product" ]; then
+	if [ "$device_product" = "device_code" ]; then
+		device_matched=true
+	elif is_gt2pro_id "device_code" && is_gt2pro_id "$device_product"; then
+		device_matched=true
+	fi
+fi
+if [ "$device_matched" != true ]; then
 	if [ "$LANG" = "C.UTF-8" ] || [ "$LANG" = "zh_CN.UTF-8" ]; then
 		echo "机型device_code校验失败 (检测到: ${device_product:-empty})，检查包是否匹配" >&2
 	elif [[ "$LANG" =~ ^zh_.*\.UTF-8$ ]]; then

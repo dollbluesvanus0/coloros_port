@@ -64,8 +64,8 @@ custom_dtbo=
 custom_recovery=
 # Кастомный vendor_boot.img / Custom vendor_boot.img (PORT_CUSTOM_VENDOR_BOOT overrides)
 custom_vendor_boot=
-# Переопределение pre-device в OTA metadata (по умолчанию RED8ACL1 для Realme GT 2 Pro; PORT_OTA_PRE_DEVICE переопределяет)
-ota_pre_device=RED8ACL1
+# Переопределение pre-device в OTA metadata (через | для AOSP/Lineage/TWRP/OrangeFox на всех версиях Realme GT 2 Pro; PORT_OTA_PRE_DEVICE переопределяет)
+ota_pre_device=RED8ACL1|RE547F|RMX3300|RMX3301|ferrarri|ferrari
 
 # GitHub Release tag for synchronized kernel AnyKernel3 ZIP + susfs4ksu module from susfs_module_repo.
 # Use "latest" for latest release, a specific tag (e.g. v5.10.274-20261208), or "local" for offline local zips only.

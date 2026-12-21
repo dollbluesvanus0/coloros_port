@@ -418,6 +418,61 @@ with zipfile.ZipFile(zpath) as zf:
             self.assertIn("bootctl set-active-boot-slot 0", acts)
             self.assertIn("twrp set_active a", acts)
 
+    def test_update_binary_accepts_all_gt2pro_variants_and_rejects_other_devices(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bin_dir = root / "mock_bin"
+            bin_dir.mkdir()
+            ub_path = root / "update-binary"
+            ub_text = (
+                UPDATE_BINARY.read_text(encoding="utf-8")
+                .replace("device_code", "RE547F")
+                .replace("PROJECT_CODE", "216AC")
+            )
+            ub_path.write_text(ub_text, encoding="utf-8", newline="\n")
+            pkg_zip = root / "pkg.zip"
+            with zipfile.ZipFile(pkg_zip, "w"):
+                pass
+
+            (bin_dir / "unzip").write_text(
+                "#!/bin/sh\nexit 0\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (bin_dir / "unzip").chmod(0o755)
+
+            for props, should_pass_guard in (
+                ({"ro.product.device": "RED8ACL1"}, True),
+                ({"ro.product.device": "RMX3301"}, True),
+                ({"ro.product.device": "ferrarri"}, True),
+                ({"ro.product.device": "ferrari"}, True),
+                ({"ro.product.model": "RMX3301"}, True),
+                ({"ro.boot.prjname": "21631"}, True),
+                ({"ro.product.device": "RE5473", "ro.boot.prjname": "21619"}, False),
+            ):
+                lines = ["#!/bin/sh", 'case "$1" in']
+                for k, v in props.items():
+                    lines.append(f'  "{k}") echo "{v}" ;;')
+                lines.append('  *) echo "" ;;')
+                lines.append("esac")
+                gp = bin_dir / "getprop"
+                gp.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+                gp.chmod(0o755)
+                env = dict(os.environ)
+                env["PATH"] = f"{bin_dir.as_posix()}:{env['PATH']}"
+                env["BOOTMODE"] = "true"
+                res = subprocess.run(
+                    [BASH_EXE, ub_path.as_posix(), "3", "1", pkg_zip.as_posix()],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                if should_pass_guard:
+                    self.assertNotIn("this device does not match", res.stdout + res.stderr, props)
+                else:
+                    self.assertIn("this device does not match", res.stdout + res.stderr, props)
+
 
 if __name__ == "__main__":
     unittest.main()

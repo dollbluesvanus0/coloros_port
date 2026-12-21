@@ -117,7 +117,18 @@ if not defined product (
     pause
     exit /B 1
 )
-if /i "!product!" neq "%expected_device%" (
+set "device_matched=0"
+if /i "!product!"=="%expected_device%" set "device_matched=1"
+set "gt2pro_expected=0"
+for %%d in (RE547F RED8ACL1 RMX3300 RMX3301 ferrarri ferrari) do (
+    if /i "%expected_device%"=="%%d" set "gt2pro_expected=1"
+)
+if "!gt2pro_expected!"=="1" (
+    for %%d in (RE547F RED8ACL1 RMX3300 RMX3301 ferrarri ferrari) do (
+        if /i "!product!"=="%%d" set "device_matched=1"
+    )
+)
+if "!device_matched!" neq "1" (
     echo %msg_mismatch% ^(got "!product!", expected "%expected_device%"^)
     echo %msg_abort%
     pause
