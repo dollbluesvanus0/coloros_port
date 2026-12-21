@@ -426,6 +426,7 @@ with zipfile.ZipFile(zpath) as zf:
             ub_path = root / "update-binary"
             ub_text = (
                 UPDATE_BINARY.read_text(encoding="utf-8")
+                .replace("/dev/tmp", (root / "dev_tmp").as_posix())
                 .replace("device_code", "RE547F")
                 .replace("PROJECT_CODE", "216AC")
             )
@@ -468,10 +469,12 @@ with zipfile.ZipFile(zpath) as zf:
                     text=True,
                     timeout=10,
                 )
+                output = res.stdout + res.stderr
                 if should_pass_guard:
-                    self.assertNotIn("this device does not match", res.stdout + res.stderr, props)
+                    self.assertNotIn("this device does not match", output, props)
+                    self.assertIn("Required package file is missing", output, props)
                 else:
-                    self.assertIn("this device does not match", res.stdout + res.stderr, props)
+                    self.assertIn("this device does not match", output, props)
 
 
 if __name__ == "__main__":
