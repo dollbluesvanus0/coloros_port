@@ -2970,33 +2970,38 @@ if [[ $pack_method == "stock" ]];then
     mv -f out/${base_product_device}-ota_full-${port_rom_version}-user-${port_android_version}.0.zip out/$target_folder/ota_full-${rom_version}-${port_product_model}-${pack_timestamp}-$regionmark-${portrom_version_security_patch}-${ziphash}.zip
 	blue "打包完成： out/$target_folder/ota_full-${rom_version}-${port_product_model}-${pack_timestamp}-$regionmark-${portrom_version_security_patch}-${ziphash}.zip"
 else
-   if [[ $is_ab_device == true ]]; then
+    _lp_group_size=$((superSize - 1048576))
+    _lp_parts=()
+    # Include *_dlkm partitions (e.g. odm_dlkm) if staged, matching the OTA branch.
+    for pname in ${super_list} odm_dlkm vendor_dlkm system_dlkm; do
+        [[ " ${_lp_parts[*]} " == *" ${pname} "* ]] && continue
+        if [ -f "build/portrom/images/${pname}.img" ]; then
+            _lp_parts+=("${pname}")
+        fi
+    done
+    if [[ $is_ab_device == true ]]; then
         # 打包 super.img
         blue "打包V-A/B机型 super.img" "Packing super.img for V-AB device"
-        lpargs="-F --virtual-ab --output build/portrom/images/super.img --metadata-size 65536 --super-name super --metadata-slots 3 --device super:$superSize --group=qti_dynamic_partitions_a:$superSize --group=qti_dynamic_partitions_b:$superSize"
+        lpargs="-F --virtual-ab --output build/portrom/images/super.img --metadata-size 65536 --super-name super --metadata-slots 3 --device super:$superSize --group=qti_dynamic_partitions_a:$_lp_group_size --group=qti_dynamic_partitions_b:$_lp_group_size"
 
-        for pname in ${super_list};do
-            if [ -f "build/portrom/images/${pname}.img" ];then
-                subsize="$(port_file_size_bytes "build/portrom/images/${pname}.img")" || exit 1
-                green "Super 子分区 [$pname] 大小 [$subsize]" "Super sub-partition [$pname] size: [$subsize]"
-                args="--partition ${pname}_a:none:${subsize}:qti_dynamic_partitions_a --image ${pname}_a=build/portrom/images/${pname}.img --partition ${pname}_b:none:0:qti_dynamic_partitions_b"
-                lpargs="$lpargs $args"
-                unset subsize
-                unset args
-            fi
+        for pname in "${_lp_parts[@]}"; do
+            subsize="$(port_file_size_bytes "build/portrom/images/${pname}.img")" || exit 1
+            green "Super 子分区 [$pname] 大小 [$subsize]" "Super sub-partition [$pname] size: [$subsize]"
+            args="--partition ${pname}_a:readonly:${subsize}:qti_dynamic_partitions_a --image ${pname}_a=build/portrom/images/${pname}.img --partition ${pname}_b:readonly:0:qti_dynamic_partitions_b"
+            lpargs="$lpargs $args"
+            unset subsize
+            unset args
         done
     else
         blue "打包A-only super.img" "Packing super.img for A-only device"
-        lpargs="-F --output build/portrom/images/super.img --metadata-size 65536 --super-name super --metadata-slots 2 --block-size 4096 --device super:$superSize --group=qti_dynamic_partitions:$superSize"
-        for pname in ${super_list};do
-            if [ -f "build/portrom/images/${pname}.img" ];then
-                subsize="$(port_file_size_bytes "build/portrom/images/${pname}.img")" || exit 1
-                green "Super 子分区 [$pname] 大小 [$subsize]" "Super sub-partition [$pname] size: [$subsize]"
-                args="--partition ${pname}:none:${subsize}:qti_dynamic_partitions --image ${pname}=build/portrom/images/${pname}.img"
-                lpargs="$lpargs $args"
-                unset subsize
-                unset args
-            fi
+        lpargs="-F --output build/portrom/images/super.img --metadata-size 65536 --super-name super --metadata-slots 2 --block-size 4096 --device super:$superSize --group=qti_dynamic_partitions:$_lp_group_size"
+        for pname in "${_lp_parts[@]}"; do
+            subsize="$(port_file_size_bytes "build/portrom/images/${pname}.img")" || exit 1
+            green "Super 子分区 [$pname] 大小 [$subsize]" "Super sub-partition [$pname] size: [$subsize]"
+            args="--partition ${pname}:readonly:${subsize}:qti_dynamic_partitions --image ${pname}=build/portrom/images/${pname}.img"
+            lpargs="$lpargs $args"
+            unset subsize
+            unset args
         done
     fi
     lpmake $lpargs
@@ -3007,7 +3012,7 @@ else
         exit 1
     fi
     if [[ "${PORT_LOW_DISK:-false}" == true ]]; then
-        for pname in ${super_list};do
+        for pname in "${_lp_parts[@]}"; do
             rm -f "build/portrom/images/${pname}.img"
         done
         df -h .

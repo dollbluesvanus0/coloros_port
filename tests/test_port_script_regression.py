@@ -2223,5 +2223,15 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             self.assertNotEqual(res_bad.returncode, 0)
 
 
+    def test_fastboot_lpmake_includes_dlkm_readonly_and_group_slack(self):
+        text = PORT_SH.read_text(encoding='utf-8')
+        self.assertIn('_lp_group_size=$((superSize - 1048576))', text)
+        self.assertIn('for pname in ${super_list} odm_dlkm vendor_dlkm system_dlkm; do', text)
+        self.assertIn('--partition ${pname}_a:readonly:${subsize}:qti_dynamic_partitions_a', text)
+        self.assertIn('--partition ${pname}_b:readonly:0:qti_dynamic_partitions_b', text)
+        self.assertIn('--group=qti_dynamic_partitions_a:$_lp_group_size', text)
+        self.assertIn('--group=qti_dynamic_partitions_b:$_lp_group_size', text)
+
+
 if __name__ == '__main__':
     unittest.main()
