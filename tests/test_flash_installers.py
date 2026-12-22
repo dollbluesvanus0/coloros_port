@@ -498,13 +498,13 @@ with zipfile.ZipFile(zpath) as zf:
 
             cases = [
                 # (initial_userspace, fastbootd_product, bootloader_product, prjname, stdin, expect_rc, expect_text)
-                ("yes", "RED8ACL1", "taro", "", "1\n", 0, "Flashing official boot.img"),
+                ("yes", "RED8ACL1", "taro", "", "1\n", 0, "Flashing boot_official.img"),
                 ("yes", "negroni", "taro", "", "1\n", 1, "Mismatching image and device (fastbootd)"),
-                ("no", "", "taro", "216AC", "1\n", 0, "Flashing official boot.img"),
+                ("no", "", "taro", "216AC", "1\n", 0, "Flashing boot_official.img"),
                 ("no", "", "taro", "21619", "1\n", 1, "prjname '21619'"),
                 ("no", "", "taro", "", "\n", 1, "Mismatching image and device"),
-                ("no", "", "taro", "", "YES\n1\n", 0, "Flashing official boot.img"),
-                ("yes", "ossi", "taro", "", "YES\n1\n", 0, "Flashing official boot.img"),
+                ("no", "", "taro", "", "YES\n1\n", 0, "Flashing boot_official.img"),
+                ("yes", "ossi", "taro", "", "YES\n1\n", 0, "Flashing boot_official.img"),
             ]
             for idx, (init_us, fbd_prod, bl_prod, prj, stdin_data, expect_rc, expect_text) in enumerate(cases):
                 state_file = root / f"us_{idx}"
