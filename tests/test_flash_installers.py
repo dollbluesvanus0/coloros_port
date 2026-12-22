@@ -477,5 +477,101 @@ with zipfile.ZipFile(zpath) as zf:
                     self.assertIn("this device does not match", output, props)
 
 
+    def test_gt2pro_taro_bootloader_validation_and_safety_checks(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pkg = root / "pkg"
+            bin_dir = root / "mock_bin"
+            pkg.mkdir()
+            bin_dir.mkdir()
+            (pkg / "firmware-update").mkdir()
+            (pkg / "boot_official.img").write_bytes(b"boot")
+            (pkg / "firmware-update/dtbo.img").write_bytes(b"dtbo")
+            (pkg / "super.img").write_bytes(b"super")
+            sh_text = SH_SCRIPT.read_text(encoding="utf-8").replace("device_code", "RE547F")
+            sh_path = pkg / "mac_linux_flash_script.sh"
+            sh_path.write_text(sh_text, encoding="utf-8", newline="\n")
+            (bin_dir / "zstd").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8", newline="\n")
+            (bin_dir / "clear").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8", newline="\n")
+            for tool in ("zstd", "clear"):
+                (bin_dir / tool).chmod(0o755)
+
+            cases = [
+                # (initial_userspace, fastbootd_product, bootloader_product, prjname, stdin, expect_rc, expect_text)
+                ("yes", "RED8ACL1", "taro", "", "1\n", 0, "Flashing official boot.img"),
+                ("yes", "negroni", "taro", "", "1\n", 1, "Mismatching image and device (fastbootd)"),
+                ("no", "", "taro", "216AC", "1\n", 0, "Flashing official boot.img"),
+                ("no", "", "taro", "21619", "1\n", 1, "prjname '21619'"),
+                ("no", "", "taro", "", "\n", 1, "Mismatching image and device"),
+                ("no", "", "taro", "", "YES\n1\n", 0, "Flashing official boot.img"),
+                ("yes", "ossi", "taro", "", "YES\n1\n", 0, "Flashing official boot.img"),
+            ]
+            for idx, (init_us, fbd_prod, bl_prod, prj, stdin_data, expect_rc, expect_text) in enumerate(cases):
+                state_file = root / f"us_{idx}"
+                state_file.write_text(init_us, encoding="utf-8", newline="\n")
+                fb_script = f"""#!/usr/bin/env bash
+if [[ "$*" == *"getvar is-userspace"* ]]; then
+  echo "is-userspace: $(cat "{state_file.as_posix()}")"
+  exit 0
+fi
+if [[ "$*" == *"reboot bootloader"* ]]; then
+  echo "no" > "{state_file.as_posix()}"
+  exit 0
+fi
+if [[ "$*" == *"getvar product"* ]]; then
+  if [[ "$(cat "{state_file.as_posix()}")" == "yes" ]]; then
+    echo "product: {fbd_prod}"
+  else
+    echo "(bootloader) product: {bl_prod}"
+  fi
+  exit 0
+fi
+if [[ "$*" == *"getvar prjname"* ]]; then
+  if [[ -n "{prj}" ]]; then
+    echo "(bootloader) prjname: {prj}"
+  else
+    echo "getvar:prjname FAILED (remote: 'GetVar Variable Not found')" >&2
+  fi
+  exit 0
+fi
+if [[ "$*" == *"getvar project_name"* ]]; then
+  echo "getvar:project_name FAILED (remote: 'GetVar Variable Not found')" >&2
+  exit 0
+fi
+exit 0
+"""
+                fb_path = bin_dir / "fastboot"
+                fb_path.write_text(fb_script, encoding="utf-8", newline="\n")
+                fb_path.chmod(0o755)
+                env = dict(os.environ)
+                env["PATH"] = f"{bin_dir.as_posix()}:{env['PATH']}"
+                env["LANG"] = "en_US.UTF-8"
+                res = subprocess.run(
+                    [BASH_EXE, sh_path.as_posix()],
+                    input=stdin_data,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                )
+                combined = res.stdout + res.stderr
+                self.assertEqual(res.returncode, expect_rc, f"case {idx}: {combined}")
+                self.assertIn(expect_text, combined, f"case {idx}: {combined}")
+
+    def test_windows_bat_handles_taro_bootloader_with_prjname_and_confirm(self):
+        bat_text = BAT_SCRIPT.read_text(encoding="utf-8")
+        for needle in (
+            "fastbootd_product",
+            "prevalidated_gt2pro",
+            "for %%p in (taro waipio)",
+            "getvar prjname",
+            "getvar project_name",
+            '"216AC"',
+            '"21631"',
+            "Type YES to confirm this is a Realme GT 2 Pro",
+        ):
+            self.assertIn(needle, bat_text)
+
+
 if __name__ == "__main__":
     unittest.main()

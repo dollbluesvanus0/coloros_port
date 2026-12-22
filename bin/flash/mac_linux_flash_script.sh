@@ -117,8 +117,38 @@ get_fb_var() {
 	printf '%s\n' "$raw_out" | tr -d '\r' | sed -n -E "s/^(\\(bootloader\\)[[:space:]]*)?${var_name}:[[:space:]]*//p" | head -n 1 | awk '{print $1}'
 }
 
+is_gt2pro_id() {
+	case "$1" in
+		RE547F|re547f|RED8ACL1|red8acl1|RMX3300|rmx3300|RMX3301|rmx3301|ferrarri|ferrari|FERRARRI|FERRARI) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+is_gt2pro_project() {
+	case "$1" in
+		216AC|216ac|21631) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+fastbootd_product=""
+prevalidated_gt2pro=false
 userspace="$(get_fb_var is-userspace)"
 if [ "$userspace" = "yes" ]; then
+	fastbootd_product="$(get_fb_var product)"
+	if [ -n "$fastbootd_product" ] && is_gt2pro_id "device_code"; then
+		if is_gt2pro_id "$fastbootd_product"; then
+			prevalidated_gt2pro=true
+		else
+			case "$fastbootd_product" in
+				ossi|OSSI|taro|TARO|waipio|WAIPIO|unknown|UNKNOWN) ;;
+				*)
+					echo "Mismatching image and device (fastbootd): got '$fastbootd_product', expected 'device_code'" >&2
+					exit 1
+					;;
+			esac
+		fi
+	fi
 	echo "Detected fastbootd mode, rebooting into bootloader..."
 	fb reboot bootloader || exit 1
 	tries=0
@@ -136,13 +166,6 @@ if [ "$userspace" = "yes" ]; then
 	fi
 fi
 
-is_gt2pro_id() {
-	case "$1" in
-		RE547F|re547f|RED8ACL1|red8acl1|RMX3300|rmx3300|RMX3301|rmx3301|ferrarri|ferrari|FERRARRI|FERRARI) return 0 ;;
-		*) return 1 ;;
-	esac
-}
-
 device_product="$(get_fb_var product)"
 device_matched=false
 if [ -n "$device_product" ]; then
@@ -150,6 +173,50 @@ if [ -n "$device_product" ]; then
 		device_matched=true
 	elif is_gt2pro_id "device_code" && is_gt2pro_id "$device_product"; then
 		device_matched=true
+	elif is_gt2pro_id "device_code"; then
+		case "$device_product" in
+			taro|TARO|waipio|WAIPIO)
+				device_prjname="$(get_fb_var prjname)"
+				[ -n "$device_prjname" ] || device_prjname="$(get_fb_var project_name)"
+				case "$device_prjname" in
+					FAILED|failed|unknown|UNKNOWN|null|NULL) device_prjname="" ;;
+				esac
+				if [ -n "$device_prjname" ]; then
+					if is_gt2pro_project "$device_prjname"; then
+						device_matched=true
+					else
+						echo "Mismatching image and device: got '$device_product' (prjname '$device_prjname'), expected 'device_code'" >&2
+						exit 1
+					fi
+				elif [ "$prevalidated_gt2pro" = true ]; then
+					device_matched=true
+				else
+					echo
+					if [ "$LANG" = "C.UTF-8" ] || [ "$LANG" = "zh_CN.UTF-8" ]; then
+						echo "[警告] Bootloader 仅返回通用 SM8450 平台代号 '${device_product}'，未返回项目编号。"
+						echo "此刷机包仅适用于 Realme GT 2 Pro (RMX3300 / RMX3301 / RE547F / RED8ACL1)。"
+						echo "刷入其他 SM8450 机型 (如 OnePlus 10 Pro) 可能会导致变砖！"
+						printf "请输入 YES 确认这是 Realme GT 2 Pro (直接回车取消): "
+					elif [[ "$LANG" =~ ^zh_.*\.UTF-8$ ]]; then
+						echo "[警告] Bootloader 僅返回通用 SM8450 平台代號 '${device_product}'，未返回項目編號。"
+						echo "此刷機包僅適用於 Realme GT 2 Pro (RMX3300 / RMX3301 / RE547F / RED8ACL1)。"
+						echo "刷入其他 SM8450 機型 (如 OnePlus 10 Pro) 可能會導致變磚！"
+						printf "請輸入 YES 確認這是 Realme GT 2 Pro (直接回車取消): "
+					else
+						echo "[WARNING] Bootloader reported generic SM8450 platform '${device_product}' without a project ID."
+						echo "This package is for Realme GT 2 Pro (RMX3300 / RMX3301 / RE547F / RED8ACL1) ONLY."
+						echo "Flashing it on another SM8450 device (e.g. OnePlus 10 Pro) can brick it!"
+						printf "Type YES to confirm this is a Realme GT 2 Pro (press Enter to abort): "
+					fi
+					confirm=""
+					IFS= read -r confirm || true
+					confirm_upper="$(printf '%s' "$confirm" | tr '[:lower:]' '[:upper:]')"
+					if [ "$confirm_upper" = "YES" ]; then
+						device_matched=true
+					fi
+				fi
+				;;
+		esac
 	fi
 fi
 if [ "$device_matched" != true ]; then
