@@ -76,54 +76,52 @@ set "userspace="
 for /f "tokens=1,* delims=:" %%a in ('bin\windows\fastboot.exe %* getvar is-userspace 2^>^&1 ^| findstr /r /c:"is-userspace:"') do (
     for /f "tokens=1" %%u in ("%%b") do set "userspace=%%u"
 )
-if /i "!userspace!"=="yes" (
-    for /f "tokens=1,* delims=:" %%a in ('bin\windows\fastboot.exe %* getvar product 2^>^&1 ^| findstr /r /c:"product:"') do (
-        for /f "tokens=1" %%p in ("%%b") do set "fastbootd_product=%%p"
-    )
-    if defined fastbootd_product (
-        if "!gt2pro_expected!"=="1" (
-            for %%d in (RE547F RED8ACL1 RMX3300 RMX3301 ferrarri ferrari) do (
-                if /i "!fastbootd_product!"=="%%d" set "prevalidated_gt2pro=1"
-            )
-            if "!prevalidated_gt2pro!"=="0" (
-                set "_fb_generic=0"
-                for %%g in (ossi taro waipio unknown) do (
-                    if /i "!fastbootd_product!"=="%%g" set "_fb_generic=1"
-                )
-                if "!_fb_generic!"=="0" (
-                    if "%LANG%"=="Chinese" (
-                        echo. 设备%expected_device%不匹配 (fastbootd: "!fastbootd_product!")
-                        echo. 操作已被用户中止。
-                    ) else (
-                        echo Mismatching image and device. ^(fastbootd got "!fastbootd_product!", expected "%expected_device%"^)
-                        echo Operation aborted by user.
-                    )
-                    pause
-                    exit /B 1
-                )
-            )
-        )
-    )
-    if "%LANG%"=="Chinese" (
-        echo. 检测到fastbootd模式，正在重启到bootloader...
-    ) else (
-        echo. Detected fastbootd mode, rebooting into bootloader...
-    )
-    bin\windows\fastboot.exe %* reboot bootloader || ( pause & exit /B 1 )
-    set /a _fb_tries=0
-    :wait_bootloader_loop
-    ping 127.0.0.1 -n 3 >nul 2>nul
-    set "userspace="
-    for /f "tokens=1,* delims=:" %%a in ('bin\windows\fastboot.exe %* getvar is-userspace 2^>^&1 ^| findstr /r /c:"is-userspace:"') do (
-        for /f "tokens=1" %%u in ("%%b") do set "userspace=%%u"
-    )
-    if /i "!userspace!"=="no" goto :bootloader_ready
-    set /a _fb_tries+=1
-    if !_fb_tries! lss 15 goto :wait_bootloader_loop
-    echo Timed out waiting for bootloader.
-    pause
-    exit /B 1
+if /i not "!userspace!"=="yes" goto :bootloader_ready
+
+for /f "tokens=1,* delims=:" %%a in ('bin\windows\fastboot.exe %* getvar product 2^>^&1 ^| findstr /r /c:"product:"') do (
+    for /f "tokens=1" %%p in ("%%b") do set "fastbootd_product=%%p"
 )
+if not defined fastbootd_product goto :reboot_to_bootloader
+if "!gt2pro_expected!" neq "1" goto :reboot_to_bootloader
+for %%d in (RE547F RED8ACL1 RMX3300 RMX3301 ferrarri ferrari) do (
+    if /i "!fastbootd_product!"=="%%d" set "prevalidated_gt2pro=1"
+)
+if "!prevalidated_gt2pro!"=="1" goto :reboot_to_bootloader
+set "_fb_generic=0"
+for %%g in (ossi taro waipio unknown) do (
+    if /i "!fastbootd_product!"=="%%g" set "_fb_generic=1"
+)
+if "!_fb_generic!"=="1" goto :reboot_to_bootloader
+if "%LANG%"=="Chinese" (
+    echo. 设备%expected_device%不匹配 ^(fastbootd: "!fastbootd_product!"^)
+    echo. 操作已被用户中止。
+) else (
+    echo Mismatching image and device. ^(fastbootd got "!fastbootd_product!", expected "%expected_device%"^)
+    echo Operation aborted by user.
+)
+pause
+exit /B 1
+
+:reboot_to_bootloader
+if "%LANG%"=="Chinese" (
+    echo. 检测到fastbootd模式，正在重启到bootloader...
+) else (
+    echo. Detected fastbootd mode, rebooting into bootloader...
+)
+bin\windows\fastboot.exe %* reboot bootloader || ( pause & exit /B 1 )
+set /a _fb_tries=0
+:wait_bootloader_loop
+ping 127.0.0.1 -n 3 >nul 2>nul
+set "userspace="
+for /f "tokens=1,* delims=:" %%a in ('bin\windows\fastboot.exe %* getvar is-userspace 2^>^&1 ^| findstr /r /c:"is-userspace:"') do (
+    for /f "tokens=1" %%u in ("%%b") do set "userspace=%%u"
+)
+if /i "!userspace!"=="no" goto :bootloader_ready
+set /a _fb_tries+=1
+if !_fb_tries! lss 15 goto :wait_bootloader_loop
+echo Timed out waiting for bootloader.
+pause
+exit /B 1
 :bootloader_ready
 
 :: 获取设备代码
@@ -188,19 +186,20 @@ if defined prjname (
 )
 if "!prevalidated_gt2pro!"=="1" goto :device_ok
 echo.
-if "%LANG%"=="Chinese" (
-    echo. [警告] Bootloader 仅返回通用 SM8450 平台代号 "!product!"，未返回项目编号。
-    echo. 此刷机包仅适用于 Realme GT 2 Pro ^(RMX3300 / RMX3301 / RE547F / RED8ACL1^)。
-    echo. 刷入其他 SM8450 机型 ^(如 OnePlus 10 Pro^) 可能会导致变砖！
-    set "confirm="
-    set /p confirm=请输入 YES 确认这是 Realme GT 2 Pro (直接回车取消):
-) else (
-    echo. [WARNING] Bootloader reported generic SM8450 platform "!product!" without a project ID.
-    echo. This package is for Realme GT 2 Pro ^(RMX3300 / RMX3301 / RE547F / RED8ACL1^) ONLY.
-    echo. Flashing it on another SM8450 device ^(e.g. OnePlus 10 Pro^) can brick it!
-    set "confirm="
-    set /p confirm=Type YES to confirm this is a Realme GT 2 Pro (press Enter to abort):
-)
+if "%LANG%"=="Chinese" goto :prompt_taro_zh
+echo. [WARNING] Bootloader reported generic SM8450 platform "!product!" without a project ID.
+echo. This package is for Realme GT 2 Pro ^(RMX3300 / RMX3301 / RE547F / RED8ACL1^) ONLY.
+echo. Flashing it on another SM8450 device ^(e.g. OnePlus 10 Pro^) can brick it.
+set "confirm="
+set /p confirm=Type YES to confirm this is a Realme GT 2 Pro ^(press Enter to abort^):
+goto :prompt_taro_done
+:prompt_taro_zh
+echo. [警告] Bootloader 仅返回通用 SM8450 平台代号 "!product!"，未返回项目编号。
+echo. 此刷机包仅适用于 Realme GT 2 Pro ^(RMX3300 / RMX3301 / RE547F / RED8ACL1^)。
+echo. 刷入其他 SM8450 机型 ^(如 OnePlus 10 Pro^) 可能会导致变砖！
+set "confirm="
+set /p confirm=请输入 YES 确认这是 Realme GT 2 Pro ^(直接回车取消^):
+:prompt_taro_done
 if /i "!confirm!"=="YES" goto :device_ok
 :device_mismatch
 echo %msg_mismatch% ^(got "!product!", expected "%expected_device%"^)
