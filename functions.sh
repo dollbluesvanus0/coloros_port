@@ -5040,8 +5040,17 @@ apply_tuning() {
         for tid in $(ls "/proc/${sysui_pid}/task/" 2>/dev/null); do
             comm="$(cat "/proc/${sysui_pid}/task/${tid}/comm" 2>/dev/null || true)"
             case "${comm}" in
-                RenderThread) set_exact_nice "${tid}" -10 ;;
-                wmshell.main) set_exact_nice "${tid}" -8 ;;
+                ndroid.systemui)
+                    [ -x /system/bin/uclampset ] && /system/bin/uclampset -m 154 -p "${tid}" >/dev/null 2>&1 || true
+                    ;;
+                RenderThread)
+                    set_exact_nice "${tid}" -10
+                    [ -x /system/bin/uclampset ] && /system/bin/uclampset -m 154 -p "${tid}" >/dev/null 2>&1 || true
+                    ;;
+                wmshell.main)
+                    set_exact_nice "${tid}" -8
+                    [ -x /system/bin/uclampset ] && /system/bin/uclampset -m 154 -p "${tid}" >/dev/null 2>&1 || true
+                    ;;
             esac
         done
     fi
