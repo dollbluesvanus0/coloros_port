@@ -4861,9 +4861,24 @@ _port::stage_ui_boot_dexopt() {
     cat <<'EOF' > "${sh_file}"
 #!/system/bin/sh
 # Compile core UI packages once after first boot when left in verify/run-from-apk/extract.
+# OplusLauncher ships a tiny (~4.4 KB) baseline.prof for ~30 MB DEX, so always compile it
+# to speed once per (versionCode, apkSize) pair instead of skipping on speed-profile.
+LAUNCHER_STAMP="/data/local/tmp/.coloros_port_launcher_speed_stamp"
+if /system/bin/pm path com.android.launcher >/dev/null 2>&1; then
+    l_apk="$(/system/bin/pm path com.android.launcher 2>/dev/null | head -n1 | sed 's/^package://')"
+    l_ver="$(/system/bin/dumpsys package com.android.launcher 2>/dev/null | grep -m1 'versionCode=' | sed 's/.*versionCode=//;s/ .*//')"
+    l_sz="$(stat -c %s "${l_apk}" 2>/dev/null || echo 0)"
+    l_cur="${l_ver}_${l_sz}_speed"
+    l_prev="$(cat "${LAUNCHER_STAMP}" 2>/dev/null || true)"
+    if [ "${l_cur}" != "${l_prev}" ]; then
+        if /system/bin/cmd package compile -m speed -f com.android.launcher >/dev/null 2>&1; then
+            printf '%s\n' "${l_cur}" > "${LAUNCHER_STAMP}" 2>/dev/null || true
+        fi
+    fi
+fi
+
 for pkg in \
     com.android.systemui \
-    com.android.launcher \
     com.android.settings \
     com.oplus.battery \
     com.coloros.gallery3d \
@@ -4918,6 +4933,24 @@ _port::stage_rom_optimizations() {
 
     # Stage optional first-boot UI AOT compilation when SystemUI/OplusLauncher lack oat.
     _port::stage_ui_boot_dexopt "${image_root}" || return 1
+
+    # Opt-in safe asset optimization for OplusLauncher.apk (requires bin/optimize_launcher.py
+    # and signature-check bypass or re-signing with the ROM platform key).
+    if [[ "${PORT_OPTIMIZE_LAUNCHER_APK:-false}" == "true" && -f "${work_dir}/bin/optimize_launcher.py" ]]; then
+        local _ol_apk="${image_root}/system_ext/priv-app/OplusLauncher/OplusLauncher.apk"
+        if [[ -f "${_ol_apk}" ]]; then
+            local _ol_tmp="${_ol_apk}.opt.tmp"
+            local _ol_region="cn"
+            [[ "${regionmark:-CN}" != "CN" ]] && _ol_region="global"
+            if python3 "${work_dir}/bin/optimize_launcher.py" "${_ol_apk}" -o "${_ol_tmp}" --region "${_ol_region}"; then
+                mv -f -- "${_ol_tmp}" "${_ol_apk}" || return 1
+                green "优化 OplusLauncher.apk 完成" "Optimized OplusLauncher.apk (region=${_ol_region})"
+            else
+                rm -f -- "${_ol_tmp}"
+                yellow "OplusLauncher.apk 优化跳过" "OplusLauncher.apk optimization skipped"
+            fi
+        fi
+    fi
 
     # Match Oplus USAP intent in system build.prop to avoid disabled USAP pool.
     local sys_prop="${image_root}/system/system/build.prop"
@@ -4983,6 +5016,13 @@ apply_tuning() {
 
     # Disable Oplus SurfaceFlinger display tracing
     [ -x /system/bin/setprop ] && /system/bin/setprop debug.sf.oplus_display_trace.enable 0 2>/dev/null || true
+
+    # Zero-visual-loss OplusLauncher smoothness props (verified on RMX3300 ColorOS 17)
+    if [ -x /system/bin/setprop ]; then
+        /system/bin/setprop persist.sys.oplus.iconsurface_reuse true 2>/dev/null || true
+        /system/bin/setprop debug.launcher.jank_tracker false 2>/dev/null || true
+        /system/bin/setprop persist.oplus.launcher.stackv2.verbose_log false 2>/dev/null || true
+    fi
 }
 
 sleep 5
@@ -5046,6 +5086,9 @@ on property:sys.boot_completed=1
     write /sys/block/dm-17/queue/read_ahead_kb 128
     write /sys/block/dm-73/queue/read_ahead_kb 128
     setprop debug.sf.oplus_display_trace.enable 0
+    setprop persist.sys.oplus.iconsurface_reuse true
+    setprop debug.launcher.jank_tracker false
+    setprop persist.oplus.launcher.stackv2.verbose_log false
     start coloros_port_tuning
 EOF
         chmod 0644 "${rc_file}" 2>/dev/null || true
