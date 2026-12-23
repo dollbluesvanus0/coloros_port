@@ -1895,28 +1895,31 @@ fi
 #echo "ro.build.version.oplusrom=$ota_version" >> build/portrom/images/system/system/build.prop
 #echo "oplus_hex_nv_id=$oplus_hex_nv_id" >> build/portrom/images/system/system/build.prop
 
-if [[ $port_vendor_brand == "realme" ]];then
-     if ensure_resource_available "devices/common/ai_memory_16.zip"; then
-      unzip -qo devices/common/ai_memory_16.zip -d build/portrom/images/
-     fi
-fi
-
-aimemory_app=$(find build/portrom -type f -name "AIMemory.apk")
-
-if [[ ! -f $aimemory_app ]]; then
-    
-    if [[ $regionmark == "CN" ]];then 
-        if ensure_resource_available "devices/common/ai_memory.zip"; then
-            unzip -qo devices/common/ai_memory.zip -d build/portrom/images/
-        fi
-    else
-         if ensure_resource_available "devices/common/ai_memory_in/aimemory.zip"; then
-            unzip -qo devices/common/ai_memory_in/aimemory.zip -d build/portrom/images/
+_app_v2_pkgs=(com.oplus.appbooster)
+if [[ "${PORT_KEEP_AIMEMORY:-false}" == "true" ]]; then
+    if [[ $port_vendor_brand == "realme" ]];then
+         if ensure_resource_available "devices/common/ai_memory_16.zip"; then
+          unzip -qo devices/common/ai_memory_16.zip -d build/portrom/images/
          fi
     fi
+
+    aimemory_app=$(find build/portrom -type f -name "AIMemory.apk")
+
+    if [[ ! -f $aimemory_app ]]; then
+        if [[ $regionmark == "CN" ]];then 
+            if ensure_resource_available "devices/common/ai_memory.zip"; then
+                unzip -qo devices/common/ai_memory.zip -d build/portrom/images/
+            fi
+        else
+             if ensure_resource_available "devices/common/ai_memory_in/aimemory.zip"; then
+                unzip -qo devices/common/ai_memory_in/aimemory.zip -d build/portrom/images/
+             fi
+        fi
+    fi
+    _app_v2_pkgs=(com.oplus.aimemory com.oplus.appbooster)
 fi
 
-for pkg in com.oplus.aimemory com.oplus.appbooster; do
+for pkg in "${_app_v2_pkgs[@]}"; do
     run_xml_tool upsert-element \
         --file build/portrom/images/my_product/etc/config/app_v2.xml \
         --parent app --tag enable --key-attr pkg --key-value "${pkg}" \
@@ -2668,8 +2671,18 @@ else
 fi
 
 green "Super大小为${superSize}" "Super image size: ${superSize}"
-# Device overlays may reintroduce this app after donor debloat.
-rm -rf -- "${work_dir}/build/portrom/images/my_product/app/AudioEffectCenter" || exit 1
+# Device overlays may reintroduce these apps after donor debloat.
+rm -rf -- \
+    "${work_dir}/build/portrom/images/my_product/app/AudioEffectCenter" \
+    "${work_dir}/build/portrom/images/product/priv-app/MyDevices" \
+    "${work_dir}/build/portrom/images/product/priv-app/AccessoryFramework" \
+    "${work_dir}/build/portrom/images/product/priv-app/UMS" \
+    "${work_dir}/build/portrom/images/product/priv-app/SceneService" \
+    "${work_dir}/build/portrom/images/product/app/ColorAccessibilityAssistant" \
+    "${work_dir}/build/portrom/images/product/app/COSA" || exit 1
+if [[ "${PORT_KEEP_AIMEMORY:-false}" != "true" ]]; then
+    rm -rf -- "${work_dir}/build/portrom/images/product/app/AIMemory" || exit 1
+fi
 port_apply_bluetooth_display_overrides "${work_dir}/build/portrom/images" || {
     error "蓝牙/显示属性更新失败" "Failed to apply Bluetooth/display overrides"
     exit 1
