@@ -149,3 +149,6 @@ product/app/AIWidgets
 product/app/AIWriter
 product/app/OVoiceManagerSkillService
 product/priv-app/OVoiceManagerService
+product/priv-app/SceneService
+product/app/ColorAccessibilityAssistant
+product/app/COSA
