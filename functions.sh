@@ -4861,24 +4861,24 @@ _port::stage_ui_boot_dexopt() {
     cat <<'EOF' > "${sh_file}"
 #!/system/bin/sh
 # Compile core UI packages once after first boot when left in verify/run-from-apk/extract.
-# OplusLauncher ships a tiny (~4.4 KB) baseline.prof for ~30 MB DEX, so always compile it
-# to speed once per (versionCode, apkSize) pair instead of skipping on speed-profile.
-LAUNCHER_STAMP="/data/local/tmp/.coloros_port_launcher_speed_stamp"
-if /system/bin/pm path com.android.launcher >/dev/null 2>&1; then
-    l_apk="$(/system/bin/pm path com.android.launcher 2>/dev/null | head -n1 | sed 's/^package://')"
-    l_ver="$(/system/bin/dumpsys package com.android.launcher 2>/dev/null | grep -m1 'versionCode=' | sed 's/.*versionCode=//;s/ .*//')"
-    l_sz="$(stat -c %s "${l_apk}" 2>/dev/null || echo 0)"
-    l_cur="${l_ver}_${l_sz}_speed"
-    l_prev="$(cat "${LAUNCHER_STAMP}" 2>/dev/null || true)"
-    if [ "${l_cur}" != "${l_prev}" ]; then
-        if /system/bin/cmd package compile -m speed -f com.android.launcher >/dev/null 2>&1; then
-            printf '%s\n' "${l_cur}" > "${LAUNCHER_STAMP}" 2>/dev/null || true
+# OplusLauncher ships a tiny (~4.4 KB) baseline.prof and SystemUI's secondary dex stays in
+# verify mode under bg-dexopt, so compile both to speed once per (versionCode, apkSize) pair.
+for pkg in com.android.launcher com.android.systemui; do
+    /system/bin/pm path "${pkg}" >/dev/null 2>&1 || continue
+    stamp="/data/local/tmp/.coloros_port_${pkg}_speed_stamp"
+    p_apk="$(/system/bin/pm path "${pkg}" 2>/dev/null | head -n1 | sed 's/^package://')"
+    p_ver="$(/system/bin/dumpsys package "${pkg}" 2>/dev/null | grep -m1 'versionCode=' | sed 's/.*versionCode=//;s/ .*//')"
+    p_sz="$(stat -c %s "${p_apk}" 2>/dev/null || echo 0)"
+    p_cur="${p_ver}_${p_sz}_speed"
+    p_prev="$(cat "${stamp}" 2>/dev/null || true)"
+    if [ "${p_cur}" != "${p_prev}" ]; then
+        if /system/bin/cmd package compile -m speed -f "${pkg}" >/dev/null 2>&1; then
+            printf '%s\n' "${p_cur}" > "${stamp}" 2>/dev/null || true
         fi
     fi
-fi
+done
 
 for pkg in \
-    com.android.systemui \
     com.android.settings \
     com.oplus.battery \
     com.coloros.gallery3d \
@@ -4948,6 +4948,21 @@ _port::stage_rom_optimizations() {
             else
                 rm -f -- "${_ol_tmp}"
                 yellow "OplusLauncher.apk 优化跳过" "OplusLauncher.apk optimization skipped"
+            fi
+        fi
+    fi
+
+    # Opt-in safe asset optimization + 16KB .so alignment for SystemUI.apk
+    if [[ "${PORT_OPTIMIZE_SYSTEMUI_APK:-false}" == "true" && -f "${work_dir}/bin/optimize_systemui.py" ]]; then
+        local _su_apk="${image_root}/system_ext/priv-app/SystemUI/SystemUI.apk"
+        if [[ -f "${_su_apk}" ]]; then
+            local _su_tmp="${_su_apk}.opt.tmp"
+            if python3 "${work_dir}/bin/optimize_systemui.py" "${_su_apk}" -o "${_su_tmp}"; then
+                mv -f -- "${_su_tmp}" "${_su_apk}" || return 1
+                green "优化 SystemUI.apk 完成" "Optimized SystemUI.apk (16KB .so aligned)"
+            else
+                rm -f -- "${_su_tmp}"
+                yellow "SystemUI.apk 优化跳过" "SystemUI.apk optimization skipped"
             fi
         fi
     fi
@@ -5022,6 +5037,43 @@ apply_tuning() {
         /system/bin/setprop persist.sys.oplus.iconsurface_reuse true 2>/dev/null || true
         /system/bin/setprop debug.launcher.jank_tracker false 2>/dev/null || true
         /system/bin/setprop persist.oplus.launcher.stackv2.verbose_log false 2>/dev/null || true
+        # Zero-visual-loss SystemUI shader cache & log reduction (audited on RMX3300 SystemUI 17.99.02)
+        /system/bin/setprop persist.debug.post.effect.runtime_shader_use_cached true 2>/dev/null || true
+        /system/bin/setprop persist.sys.janktracker.enable false 2>/dev/null || true
+        /system/bin/setprop persist.sys.lumalog.enable false 2>/dev/null || true
+        /system/bin/setprop persist.debug.mc_log_stack false 2>/dev/null || true
+        /system/bin/setprop persist.debug.volume.bg_blur_log false 2>/dev/null || true
+    fi
+
+    # Place com.android.systemui in /dev/cpuctl/systemui (uclamp.min=15) instead of leaving it
+    # stuck in /foreground (uclamp.min=5), and boost its UI/RenderThread/wmshell nice values.
+    sysui_pid="$(pidof com.android.systemui 2>/dev/null || true)"
+    if [ -n "${sysui_pid}" ]; then
+        write_val /dev/cpuctl/systemui/cgroup.procs "${sysui_pid}"
+        set_exact_nice() {
+            local tid="$1" target="$2" cur delta
+            cur="$(awk '{print $19}' "/proc/${sysui_pid}/task/${tid}/stat" 2>/dev/null || true)"
+            [ -n "${cur}" ] || return 0
+            delta=$((target - cur))
+            [ "${delta}" -ne 0 ] && renice -n "${delta}" -p "${tid}" >/dev/null 2>&1 || true
+        }
+        set_exact_nice "${sysui_pid}" -10
+        for tid in $(ls "/proc/${sysui_pid}/task/" 2>/dev/null); do
+            comm="$(cat "/proc/${sysui_pid}/task/${tid}/comm" 2>/dev/null || true)"
+            case "${comm}" in
+                ndroid.systemui)
+                    [ -x /system/bin/uclampset ] && /system/bin/uclampset -m 154 -p "${tid}" >/dev/null 2>&1 || true
+                    ;;
+                RenderThread)
+                    set_exact_nice "${tid}" -10
+                    [ -x /system/bin/uclampset ] && /system/bin/uclampset -m 154 -p "${tid}" >/dev/null 2>&1 || true
+                    ;;
+                wmshell.main)
+                    set_exact_nice "${tid}" -8
+                    [ -x /system/bin/uclampset ] && /system/bin/uclampset -m 154 -p "${tid}" >/dev/null 2>&1 || true
+                    ;;
+            esac
+        done
     fi
 }
 
@@ -5089,6 +5141,11 @@ on property:sys.boot_completed=1
     setprop persist.sys.oplus.iconsurface_reuse true
     setprop debug.launcher.jank_tracker false
     setprop persist.oplus.launcher.stackv2.verbose_log false
+    setprop persist.debug.post.effect.runtime_shader_use_cached true
+    setprop persist.sys.janktracker.enable false
+    setprop persist.sys.lumalog.enable false
+    setprop persist.debug.mc_log_stack false
+    setprop persist.debug.volume.bg_blur_log false
     start coloros_port_tuning
 EOF
         chmod 0644 "${rc_file}" 2>/dev/null || true
