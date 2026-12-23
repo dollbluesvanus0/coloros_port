@@ -4757,6 +4757,7 @@ _port::enforce_perf_props() {
             printf 'set-existing dalvik.vm.dex2oat-threads=6\n'
             printf 'set-existing dalvik.vm.boot-dex2oat-threads=8\n'
             printf 'set-existing dalvik.vm.background-dex2oat-threads=4\n'
+            printf 'set-existing dalvik.vm.heapmaxfree=16m\n'
             printf 'set-existing debug.sf.oplus_display_trace.enable=0\n'
             printf 'set-existing debug.sf.predict_hwc_composition_strategy=1\n'
             printf 'set-existing ro.surface_flinger.use_content_detection_for_refresh_rate=true\n'
@@ -4779,6 +4780,7 @@ _port::enforce_perf_props() {
                     -e 's|^dalvik\.vm\.dex2oat-threads=.*|dalvik.vm.dex2oat-threads=6|' \
                     -e 's|^dalvik\.vm\.boot-dex2oat-threads=.*|dalvik.vm.boot-dex2oat-threads=8|' \
                     -e 's|^dalvik\.vm\.background-dex2oat-threads=.*|dalvik.vm.background-dex2oat-threads=4|' \
+                    -e 's|^dalvik\.vm\.heapmaxfree=.*|dalvik.vm.heapmaxfree=16m|' \
                     -e 's|^debug\.sf\.oplus_display_trace\.enable=.*|debug.sf.oplus_display_trace.enable=0|' \
                     -e 's|^debug\.sf\.predict_hwc_composition_strategy=.*|debug.sf.predict_hwc_composition_strategy=1|' \
                     -e 's|^ro\.surface_flinger\.use_content_detection_for_refresh_rate=.*|ro.surface_flinger.use_content_detection_for_refresh_rate=true|' \

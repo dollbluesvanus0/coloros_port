@@ -1845,6 +1845,7 @@ if [[ ${_xml_add_rc} -eq 127 ]]; then
     fi
 
     add_feature_v2 permission_oplus_feature "oplus.software.game.cold.start.speedup.enable"
+    add_feature_v2 permission_oplus_feature "oplus.software.adaptive_smooth_animation"
     add_feature_v2 permission_feature "com.plus.press_power_botton_experiment"
     add_feature_v2 permission_feature "oplus.video.hdr10_support"
     add_feature_v2 permission_feature "oplus.video.hdr10plus_support"
