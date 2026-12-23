@@ -2972,11 +2972,19 @@ if [[ $pack_method == "stock" ]];then
 else
     _lp_group_size=$((superSize - 1048576))
     _lp_parts=()
-    # Include *_dlkm partitions (e.g. odm_dlkm) if staged, matching the OTA branch.
+    _lp_imgs=()
+    # Include *_dlkm partitions (e.g. odm_dlkm) from portrom or baserom images, matching the OTA branch.
     for pname in ${super_list} odm_dlkm vendor_dlkm system_dlkm; do
         [[ " ${_lp_parts[*]} " == *" ${pname} "* ]] && continue
+        _pimg=""
         if [ -f "build/portrom/images/${pname}.img" ]; then
+            _pimg="build/portrom/images/${pname}.img"
+        elif [[ "${pname}" == "odm_dlkm" || "${pname}" == "vendor_dlkm" || "${pname}" == "system_dlkm" ]] && [ -f "build/baserom/images/${pname}.img" ]; then
+            _pimg="build/baserom/images/${pname}.img"
+        fi
+        if [ -n "${_pimg}" ]; then
             _lp_parts+=("${pname}")
+            _lp_imgs+=("${_pimg}")
         fi
     done
     if [[ $is_ab_device == true ]]; then
@@ -2984,10 +2992,12 @@ else
         blue "打包V-A/B机型 super.img" "Packing super.img for V-AB device"
         lpargs="-F --virtual-ab --output build/portrom/images/super.img --metadata-size 65536 --super-name super --metadata-slots 3 --device super:$superSize --group=qti_dynamic_partitions_a:$_lp_group_size --group=qti_dynamic_partitions_b:$_lp_group_size"
 
-        for pname in "${_lp_parts[@]}"; do
-            subsize="$(port_file_size_bytes "build/portrom/images/${pname}.img")" || exit 1
+        for _idx in "${!_lp_parts[@]}"; do
+            pname="${_lp_parts[$_idx]}"
+            pimg="${_lp_imgs[$_idx]}"
+            subsize="$(port_file_size_bytes "${pimg}")" || exit 1
             green "Super 子分区 [$pname] 大小 [$subsize]" "Super sub-partition [$pname] size: [$subsize]"
-            args="--partition ${pname}_a:readonly:${subsize}:qti_dynamic_partitions_a --image ${pname}_a=build/portrom/images/${pname}.img --partition ${pname}_b:readonly:0:qti_dynamic_partitions_b"
+            args="--partition ${pname}_a:readonly:${subsize}:qti_dynamic_partitions_a --image ${pname}_a=${pimg} --partition ${pname}_b:readonly:0:qti_dynamic_partitions_b"
             lpargs="$lpargs $args"
             unset subsize
             unset args
@@ -2995,10 +3005,12 @@ else
     else
         blue "打包A-only super.img" "Packing super.img for A-only device"
         lpargs="-F --output build/portrom/images/super.img --metadata-size 65536 --super-name super --metadata-slots 2 --block-size 4096 --device super:$superSize --group=qti_dynamic_partitions:$_lp_group_size"
-        for pname in "${_lp_parts[@]}"; do
-            subsize="$(port_file_size_bytes "build/portrom/images/${pname}.img")" || exit 1
+        for _idx in "${!_lp_parts[@]}"; do
+            pname="${_lp_parts[$_idx]}"
+            pimg="${_lp_imgs[$_idx]}"
+            subsize="$(port_file_size_bytes "${pimg}")" || exit 1
             green "Super 子分区 [$pname] 大小 [$subsize]" "Super sub-partition [$pname] size: [$subsize]"
-            args="--partition ${pname}:readonly:${subsize}:qti_dynamic_partitions --image ${pname}=build/portrom/images/${pname}.img"
+            args="--partition ${pname}:readonly:${subsize}:qti_dynamic_partitions --image ${pname}=${pimg}"
             lpargs="$lpargs $args"
             unset subsize
             unset args
