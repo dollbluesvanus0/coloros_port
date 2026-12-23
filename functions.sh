@@ -4952,6 +4952,21 @@ _port::stage_rom_optimizations() {
         fi
     fi
 
+    # Opt-in safe asset optimization + 16KB .so alignment for SystemUI.apk
+    if [[ "${PORT_OPTIMIZE_SYSTEMUI_APK:-false}" == "true" && -f "${work_dir}/bin/optimize_systemui.py" ]]; then
+        local _su_apk="${image_root}/system_ext/priv-app/SystemUI/SystemUI.apk"
+        if [[ -f "${_su_apk}" ]]; then
+            local _su_tmp="${_su_apk}.opt.tmp"
+            if python3 "${work_dir}/bin/optimize_systemui.py" "${_su_apk}" -o "${_su_tmp}"; then
+                mv -f -- "${_su_tmp}" "${_su_apk}" || return 1
+                green "优化 SystemUI.apk 完成" "Optimized SystemUI.apk (16KB .so aligned)"
+            else
+                rm -f -- "${_su_tmp}"
+                yellow "SystemUI.apk 优化跳过" "SystemUI.apk optimization skipped"
+            fi
+        fi
+    fi
+
     # Match Oplus USAP intent in system build.prop to avoid disabled USAP pool.
     local sys_prop="${image_root}/system/system/build.prop"
     if [[ -f "${sys_prop}" ]] && grep -q '^dalvik\.vm\.usap_pool_enabled=' "${sys_prop}"; then
@@ -5022,6 +5037,12 @@ apply_tuning() {
         /system/bin/setprop persist.sys.oplus.iconsurface_reuse true 2>/dev/null || true
         /system/bin/setprop debug.launcher.jank_tracker false 2>/dev/null || true
         /system/bin/setprop persist.oplus.launcher.stackv2.verbose_log false 2>/dev/null || true
+        # Zero-visual-loss SystemUI shader cache & log reduction (audited on RMX3300 SystemUI 17.99.02)
+        /system/bin/setprop persist.debug.post.effect.runtime_shader_use_cached true 2>/dev/null || true
+        /system/bin/setprop persist.sys.janktracker.enable false 2>/dev/null || true
+        /system/bin/setprop persist.sys.lumalog.enable false 2>/dev/null || true
+        /system/bin/setprop persist.debug.mc_log_stack false 2>/dev/null || true
+        /system/bin/setprop persist.debug.volume.bg_blur_log false 2>/dev/null || true
     fi
 
     # Place com.android.systemui in /dev/cpuctl/systemui (uclamp.min=15) instead of leaving it
@@ -5120,6 +5141,11 @@ on property:sys.boot_completed=1
     setprop persist.sys.oplus.iconsurface_reuse true
     setprop debug.launcher.jank_tracker false
     setprop persist.oplus.launcher.stackv2.verbose_log false
+    setprop persist.debug.post.effect.runtime_shader_use_cached true
+    setprop persist.sys.janktracker.enable false
+    setprop persist.sys.lumalog.enable false
+    setprop persist.debug.mc_log_stack false
+    setprop persist.debug.volume.bg_blur_log false
     start coloros_port_tuning
 EOF
         chmod 0644 "${rc_file}" 2>/dev/null || true
