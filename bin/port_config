@@ -62,6 +62,11 @@ custom_kernel=
 custom_dtbo=
 # Кастомное рекавери / Custom recovery.img (PORT_CUSTOM_RECOVERY overrides)
 custom_recovery=
+# Тип рекавери для сборки: orangefox (по умолчанию, devices/<dev>/recovery.zip) или skyward
+# Recovery type to bundle: orangefox (default) or skyward
+recovery_type=orangefox
+# Репозиторий GitHub для загрузки релизов Skyward recovery при recovery_type=skyward
+skyward_recovery_repo=dollbluesvanus0/skyward-realme-gt2pro
 # Кастомный vendor_boot.img / Custom vendor_boot.img (PORT_CUSTOM_VENDOR_BOOT overrides)
 custom_vendor_boot=
 # Переопределение pre-device в OTA metadata (через | для AOSP/Lineage/TWRP/OrangeFox на всех версиях Realme GT 2 Pro; PORT_OTA_PRE_DEVICE переопределяет)

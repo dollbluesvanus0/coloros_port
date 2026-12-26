@@ -166,10 +166,21 @@ custom_kernel="$(_port::resolve_input_path "${PORT_CUSTOM_KERNEL:-$(port_config_
 custom_dtbo="$(_port::resolve_input_path "${PORT_CUSTOM_DTBO:-$(port_config_get custom_dtbo '')}")"
 custom_recovery="$(_port::resolve_input_path "${PORT_CUSTOM_RECOVERY:-$(port_config_get custom_recovery '')}")"
 custom_vendor_boot="$(_port::resolve_input_path "${PORT_CUSTOM_VENDOR_BOOT:-$(port_config_get custom_vendor_boot '')}")"
+recovery_type="$(_port::lower "${PORT_RECOVERY_TYPE:-$(port_config_get recovery_type orangefox)}")"
+case "${recovery_type}" in
+    orangefox|skyward) ;;
+    *)
+        error "recovery_type 必须为 orangefox 或 skyward" "recovery_type must be orangefox or skyward"
+        exit 2
+        ;;
+esac
+skyward_recovery_repo="${PORT_SKYWARD_RECOVERY_REPO:-$(port_config_get skyward_recovery_repo 'dollbluesvanus0/skyward-realme-gt2pro')}"
 export PORT_CUSTOM_KERNEL="${custom_kernel}"
 export PORT_CUSTOM_DTBO="${custom_dtbo}"
 export PORT_CUSTOM_RECOVERY="${custom_recovery}"
 export PORT_CUSTOM_VENDOR_BOOT="${custom_vendor_boot}"
+export PORT_RECOVERY_TYPE="${recovery_type}"
+export PORT_SKYWARD_RECOVERY_REPO="${skyward_recovery_repo}"
 ota_pre_device="$(port_config_get ota_pre_device '')"
 export PORT_OTA_PRE_DEVICE="${PORT_OTA_PRE_DEVICE:-${ota_pre_device}}"
 kernel_release_tag="$(port_config_get kernel_release_tag 'latest')"

@@ -2145,9 +2145,31 @@ _port::stage_custom_recovery() {
 
     mkdir -p "${images_dir}" || return 1
 
+    local rec_type
+    rec_type="$(_port::lower "${PORT_RECOVERY_TYPE:-orangefox}")"
+    case "${rec_type}" in
+        orangefox|skyward) ;;
+        *)
+            error "不支持的 recovery_type: ${rec_type}" "Unsupported recovery_type: ${rec_type}"
+            return 1
+            ;;
+    esac
+
     local rec_img="${device_dir}/recovery.img"
     local rec_zip="${device_dir}/recovery.zip"
-    if [[ ! -f "${rec_img}" && ! -f "${rec_zip}" && -n "${code_dir}" ]]; then
+    if [[ "${rec_type}" == "skyward" ]]; then
+        rec_img="${device_dir}/skyward_recovery.img"
+        rec_zip="${device_dir}/skyward_recovery.zip"
+        if [[ ! -f "${rec_img}" && ! -f "${rec_zip}" && -n "${code_dir}" ]]; then
+            rec_img="${code_dir}/skyward_recovery.img"
+            rec_zip="${code_dir}/skyward_recovery.zip"
+        fi
+        if [[ -z "${explicit_recovery}" && ! -f "${rec_img}" && ! -f "${rec_zip}" ]]; then
+            error "已选择 skyward recovery，但未提供镜像 (${rec_img} / ${rec_zip} / PORT_CUSTOM_RECOVERY)" \
+                  "Skyward recovery selected, but no image was provided (${rec_img} / ${rec_zip} / PORT_CUSTOM_RECOVERY)"
+            return 1
+        fi
+    elif [[ ! -f "${rec_img}" && ! -f "${rec_zip}" && -n "${code_dir}" ]]; then
         rec_img="${code_dir}/recovery.img"
         rec_zip="${code_dir}/recovery.zip"
     fi

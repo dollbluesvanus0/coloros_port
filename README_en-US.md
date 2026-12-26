@@ -74,6 +74,8 @@ Key workflow inputs:
 - `base_rom_url` / `port_rom_url`: Base and donor ROM URLs or device codes.
 - `second_port_rom_url` / `port_parts`: Optional second donor ROM and comma-separated partition list.
 - `pack_method`: `ota` (default), `fastboot`, or `recovery_and_fastboot` (hybrid recovery and fastboot flashable ZIP with `update-binary`, `super.zst`, and fastboot scripts, tagged `_HYBRID`).
+- `recovery_type`: `orangefox` (default, uses `devices/RE547F/recovery.zip`) or `skyward` (uses `skyward_recovery_url`, local `devices/RE547F/skyward_recovery.{zip,img}`, or the latest `rmx3301` asset in `dollbluesvanus0/skyward-realme-gt2pro` Releases).
+- `skyward_recovery_url`: Optional direct HTTPS URL to a Skyward recovery ZIP/IMG when `recovery_type` is `skyward`.
 - `ota_pre_device`: Optional OTA `pre-device` override (e.g. `rmx3301` or `RED8ACL1`).
 - `enable_play_integrity_preset`: Stage `susfs4ksu` + `PlayIntegrityFork` preset (default: `true`).
 - `teesim_payload_url`: Optional HTTPS URL to a TEESimulator `payload.zip`.

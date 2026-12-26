@@ -34,6 +34,17 @@ on:
           - ota
           - fastboot
           - recovery_and_fastboot
+      recovery_type:
+        description: Recovery image to bundle into the ROM (orangefox or skyward)
+        type: choice
+        default: orangefox
+        options:
+          - orangefox
+          - skyward
+      skyward_recovery_url:
+        description: Optional direct HTTPS URL to Skyward recovery ZIP/IMG (used when recovery_type is skyward)
+        required: false
+        type: string
       ota_pre_device:
         description: Optional pre-device override in OTA metadata (e.g. rmx3301 or RED8ACL1)
         required: false
@@ -82,6 +93,8 @@ jobs:
           SECOND_PORT_INPUT: ${{ inputs.second_port_rom_url }}
           PORT_PARTS: ${{ inputs.port_parts }}
           PACK_METHOD_INPUT: ${{ inputs.pack_method }}
+          RECOVERY_TYPE_INPUT: ${{ inputs.recovery_type }}
+          SKYWARD_RECOVERY_URL: ${{ inputs.skyward_recovery_url }}
         run: |
           python3 - <<'PY'
           import os, re
@@ -98,6 +111,12 @@ jobs:
           pack_method = os.environ.get('PACK_METHOD_INPUT', 'ota').strip().lower()
           if pack_method not in ('ota', 'fastboot', 'recovery_and_fastboot'):
               raise SystemExit('pack_method must be ota, fastboot, or recovery_and_fastboot')
+          recovery_type = os.environ.get('RECOVERY_TYPE_INPUT', 'orangefox').strip().lower()
+          if recovery_type not in ('orangefox', 'skyward'):
+              raise SystemExit('recovery_type must be orangefox or skyward')
+          skyward_url = os.environ.get('SKYWARD_RECOVERY_URL', '').strip()
+          if skyward_url and not skyward_url.startswith('https://'):
+              raise SystemExit('skyward_recovery_url must start with https://')
           PY
           test "$(uname -s)" = Linux
           test "$(uname -m)" = x86_64
@@ -226,12 +245,67 @@ jobs:
             download "$SECOND_PORT_ROM_URL" "$PWD/build/ci-inputs/second.zip"
           fi
 
+      - name: Resolve Skyward recovery
+        if: inputs.recovery_type == 'skyward'
+        env:
+          SKYWARD_RECOVERY_URL: ${{ inputs.skyward_recovery_url }}
+          SKYWARD_RECOVERY_REPO: dollbluesvanus0/skyward-realme-gt2pro
+        run: |
+          set -euo pipefail
+          mkdir -p build/ci-inputs
+          url="${SKYWARD_RECOVERY_URL:-}"
+          if [[ -z "$url" ]]; then
+            for local_candidate in devices/RE547F/skyward_recovery.img devices/RE547F/skyward_recovery.zip; do
+              if [[ -f "$local_candidate" ]]; then
+                echo "Using local Skyward recovery: $local_candidate"
+                echo "CUSTOM_RECOVERY_PATH=$PWD/$local_candidate" >> "$GITHUB_ENV"
+                exit 0
+              fi
+            done
+            api_url="https://api.github.com/repos/${SKYWARD_RECOVERY_REPO}/releases/latest"
+            if curl -fsSL --retry 3 -H 'Accept: application/vnd.github+json' "$api_url" -o build/ci-inputs/skyward-release.json; then
+              url="$(python3 - <<'PY'
+          import json
+          with open('build/ci-inputs/skyward-release.json', encoding='utf-8') as f:
+              assets = json.load(f).get('assets', [])
+          for ext in ('.zip', '.img'):
+              for asset in assets:
+                  name = asset.get('name', '').lower()
+                  if 'rmx3301' in name and name.endswith(ext):
+                      print(asset.get('browser_download_url', ''))
+                      raise SystemExit(0)
+          PY
+          )"
+            fi
+          fi
+          if [[ -z "$url" ]]; then
+            echo "::error::No Skyward recovery found. Provide skyward_recovery_url, publish a GitHub Release in ${SKYWARD_RECOVERY_REPO}, or add devices/RE547F/skyward_recovery.zip."
+            exit 1
+          fi
+          url_path="${url%%\?*}"
+          dest="$PWD/build/ci-inputs/skyward-recovery.zip"
+          if [[ "${url_path,,}" == *.img ]]; then
+            dest="$PWD/build/ci-inputs/skyward-recovery.img"
+          fi
+          echo "Downloading Skyward recovery from ${url_path}"
+          curl -fsSL --retry 3 -o "$dest" "$url"
+          test -s "$dest"
+          if [[ "$dest" == *.zip ]]; then
+            status=0
+            unzip -tq "$dest" || status=$?
+            (( status == 0 || status == 1 ))
+          fi
+          echo "CUSTOM_RECOVERY_PATH=$dest" >> "$GITHUB_ENV"
+
       - name: Port ROM
         timeout-minutes: 240
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PORT_LOW_DISK: 'true'
           PACK_METHOD: ${{ inputs.pack_method }}
+          PORT_RECOVERY_TYPE: ${{ inputs.recovery_type }}
+          PORT_CUSTOM_RECOVERY: ${{ env.CUSTOM_RECOVERY_PATH }}
+          PORT_SKYWARD_RECOVERY_REPO: dollbluesvanus0/skyward-realme-gt2pro
           SECOND_PORT_ROM_URL: ${{ env.SECOND_PORT_ROM_URL }}
           PORT_PARTS: ${{ inputs.port_parts }}
           PORT_OTA_PRE_DEVICE: ${{ inputs.ota_pre_device }}

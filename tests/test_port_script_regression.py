@@ -2233,6 +2233,77 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
         self.assertIn('--group=qti_dynamic_partitions_a:$_lp_group_size', text)
         self.assertIn('--group=qti_dynamic_partitions_b:$_lp_group_size', text)
 
+    def test_ci_recovery_type_and_stage_custom_recovery_selection(self):
+        workflow = (ROOT / '.github' / 'workflows' / 'port-rom.yml').read_text(encoding='utf-8')
+        self.assertIn('recovery_type:', workflow)
+        self.assertIn('- orangefox', workflow)
+        self.assertIn('- skyward', workflow)
+        self.assertIn('skyward_recovery_url:', workflow)
+        self.assertIn('PORT_RECOVERY_TYPE: ${{ inputs.recovery_type }}', workflow)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            dev_dir = root / 'devices' / 'RE547F'
+            dev_dir.mkdir(parents=True)
+            (dev_dir / 'recovery.img').write_bytes(b'OFOX')
+            explicit = root / 'explicit_skyward.img'
+            explicit.write_bytes(b'EXPLICIT_SKYWARD')
+
+            # Default orangefox picks recovery.img
+            res_ofox = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                work_dir="{root.as_posix()}"
+                base_product_device="RE547F"
+                PORT_RECOVERY_TYPE="orangefox"
+                _port::stage_custom_recovery
+                '''
+            )
+            self.assertEqual(res_ofox.returncode, 0, res_ofox.stdout + res_ofox.stderr)
+            self.assertEqual((root / 'build/baserom/images/recovery.img').read_bytes(), b'OFOX')
+
+            # skyward without skyward_recovery.* or PORT_CUSTOM_RECOVERY refuses OrangeFox fallback
+            res_missing = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                work_dir="{root.as_posix()}"
+                base_product_device="RE547F"
+                PORT_RECOVERY_TYPE="skyward"
+                _port::stage_custom_recovery
+                '''
+            )
+            self.assertNotEqual(res_missing.returncode, 0)
+
+            # skyward picks skyward_recovery.zip when present
+            sky_zip = dev_dir / 'skyward_recovery.zip'
+            with zipfile.ZipFile(sky_zip, 'w') as zf:
+                zf.writestr('skyward-rmx3301.img', b'SKYWARD_ZIP')
+            res_sky = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                work_dir="{root.as_posix()}"
+                base_product_device="RE547F"
+                PORT_RECOVERY_TYPE="skyward"
+                _port::stage_custom_recovery
+                '''
+            )
+            self.assertEqual(res_sky.returncode, 0, res_sky.stdout + res_sky.stderr)
+            self.assertEqual((root / 'build/baserom/images/recovery.img').read_bytes(), b'SKYWARD_ZIP')
+
+            # Explicit PORT_CUSTOM_RECOVERY overrides both
+            res_exp = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                work_dir="{root.as_posix()}"
+                base_product_device="RE547F"
+                PORT_RECOVERY_TYPE="skyward"
+                PORT_CUSTOM_RECOVERY="{explicit.as_posix()}"
+                _port::stage_custom_recovery
+                '''
+            )
+            self.assertEqual(res_exp.returncode, 0, res_exp.stdout + res_exp.stderr)
+            self.assertEqual((root / 'build/baserom/images/recovery.img').read_bytes(), b'EXPLICIT_SKYWARD')
+
 
 if __name__ == '__main__':
     unittest.main()
