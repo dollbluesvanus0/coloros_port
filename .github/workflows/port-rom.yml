@@ -252,7 +252,9 @@ jobs:
           SKYWARD_RECOVERY_REPO: dollbluesvanus0/skyward-realme-gt2pro
         run: |
           set -euo pipefail
-          mkdir -p build/ci-inputs
+          # Keep outside build/ci-inputs, which port.sh removes under PORT_LOW_DISK=true
+          # after extracting ROMs and before _port::stage_custom_recovery runs.
+          mkdir -p build/ci-recovery
           url="${SKYWARD_RECOVERY_URL:-}"
           if [[ -z "$url" ]]; then
             for local_candidate in devices/RE547F/skyward_recovery.img devices/RE547F/skyward_recovery.zip; do
@@ -263,10 +265,10 @@ jobs:
               fi
             done
             api_url="https://api.github.com/repos/${SKYWARD_RECOVERY_REPO}/releases/latest"
-            if curl -fsSL --retry 3 -H 'Accept: application/vnd.github+json' "$api_url" -o build/ci-inputs/skyward-release.json; then
+            if curl -fsSL --retry 3 -H 'Accept: application/vnd.github+json' "$api_url" -o build/ci-recovery/skyward-release.json; then
               url="$(python3 - <<'PY'
           import json
-          with open('build/ci-inputs/skyward-release.json', encoding='utf-8') as f:
+          with open('build/ci-recovery/skyward-release.json', encoding='utf-8') as f:
               assets = json.load(f).get('assets', [])
           for ext in ('.zip', '.img'):
               for asset in assets:
@@ -283,9 +285,9 @@ jobs:
             exit 1
           fi
           url_path="${url%%\?*}"
-          dest="$PWD/build/ci-inputs/skyward-recovery.zip"
+          dest="$PWD/build/ci-recovery/skyward-recovery.zip"
           if [[ "${url_path,,}" == *.img ]]; then
-            dest="$PWD/build/ci-inputs/skyward-recovery.img"
+            dest="$PWD/build/ci-recovery/skyward-recovery.img"
           fi
           echo "Downloading Skyward recovery from ${url_path}"
           curl -fsSL --retry 3 -o "$dest" "$url"

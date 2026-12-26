@@ -2240,6 +2240,8 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
         self.assertIn('- skyward', workflow)
         self.assertIn('skyward_recovery_url:', workflow)
         self.assertIn('PORT_RECOVERY_TYPE: ${{ inputs.recovery_type }}', workflow)
+        self.assertIn('build/ci-recovery/skyward-recovery.zip', workflow)
+        self.assertNotIn('build/ci-inputs/skyward-recovery.zip', workflow)
 
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
