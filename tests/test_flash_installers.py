@@ -572,6 +572,74 @@ exit 0
         ):
             self.assertIn(needle, bat_text)
 
+    def test_update_binary_falls_back_to_system_zstd_and_warns_on_slot_b(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pkg_zip = root / "hybrid.zip"
+            with zipfile.ZipFile(pkg_zip, "w") as zf:
+                zf.writestr("META-INF/zstd", "#!/bin/sh\nexit 127\n")
+                zf.writestr("boot_official.img", b"BOOT")
+                zf.writestr("firmware-update/dtbo.img", b"DTBO")
+                zf.writestr("super.zst", b"SUPER_FALLBACK")
+
+            dev_dir = root / "dev/block/bootdevice/by-name"
+            dev_dir.mkdir(parents=True)
+            for part in ("boot_a", "boot_b", "dtbo_a", "dtbo_b", "super"):
+                (dev_dir / part).write_bytes(b"")
+
+            ub_text = UPDATE_BINARY.read_text(encoding="utf-8")
+            ub_text = ub_text.replace("device_code", "RMX3301").replace("PROJECT_CODE", "216AC")
+            ub_text = ub_text.replace("/dev/block/bootdevice/by-name", dev_dir.as_posix())
+            ub_text = ub_text.replace("/dev/tmp", (root / "dev_tmp").as_posix())
+            ub_path = root / "update-binary"
+            ub_path.write_text(ub_text, encoding="utf-8", newline="\n")
+
+            bin_dir = root / "mock_bin"
+            bin_dir.mkdir()
+            (bin_dir / "getprop").write_text(
+                '#!/bin/sh\ncase "$1" in\n  ro.product.device) echo RMX3301;;\n  ro.boot.slot_suffix) echo _b;;\nesac\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            (bin_dir / "zstd").write_text(
+                '#!/bin/sh\ncat\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            (bin_dir / "unzip").write_text(
+                f"""#!{Path(sys.executable).as_posix()}
+import sys, zipfile
+args = sys.argv[1:]
+mode = args[0] if args else ''
+zpath = args[1] if len(args) > 1 else ''
+with zipfile.ZipFile(zpath) as zf:
+    if mode == '-t':
+        sys.exit(0)
+    elif mode == '-l':
+        for info in zf.infolist():
+            print(f"{{info.file_size:9d}}  2026-01-01 00:00   {{info.filename}}")
+    elif mode == '-p':
+        sys.stdout.buffer.write(zf.read(args[2]))
+""",
+                encoding="utf-8",
+                newline="\n",
+            )
+            for tool in ("getprop", "zstd", "unzip"):
+                (bin_dir / tool).chmod(0o755)
+
+            # Use a minimal PATH without host bootctl/twrp so the warning path runs.
+            env = {"PATH": f"{bin_dir.as_posix()}:/usr/bin:/bin", "BOOTMODE": "true"}
+            res = subprocess.run(
+                [BASH_EXE, ub_path.as_posix(), "3", "1", pkg_zip.as_posix()],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual((dev_dir / "super").read_bytes(), b"SUPER_FALLBACK")
+            self.assertIn("switch active slot to A", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

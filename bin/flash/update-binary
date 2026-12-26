@@ -40,9 +40,11 @@ package_extract_file() {
   unzip -p "$ZIPFILE" "$entry" > "$target" || abort "Failed to flash $entry to $target"
 }
 
+zstd_bin=""
 package_extract_zstd() {
   ui_print "- Flashing $(basename "$2")"
-  unzip -p "$ZIPFILE" "$1" | /dev/tmp/META-INF/zstd -c -d > "$2" || abort "Failed to decompress or flash $1"
+  [ -n "$zstd_bin" ] || abort "Required zstd decompressor is unavailable"
+  unzip -p "$ZIPFILE" "$1" | "$zstd_bin" -c -d > "$2" || abort "Failed to decompress or flash $1"
 }
 
 ddr4=false
@@ -112,17 +114,29 @@ fi
 require_package_file "$boot_image"
 require_package_file "$dtbo_image"
 require_package_file "super.zst"
-require_package_file "META-INF/zstd"
+if ! package_has_file "META-INF/zstd" && ! command -v zstd >/dev/null 2>&1; then
+  abort "Required package file is missing: META-INF/zstd"
+fi
 require_partition "/dev/block/bootdevice/by-name/boot_a"
 require_partition "/dev/block/bootdevice/by-name/boot_b"
 require_partition "/dev/block/bootdevice/by-name/dtbo_a"
 require_partition "/dev/block/bootdevice/by-name/dtbo_b"
 require_partition "/dev/block/bootdevice/by-name/super"
 
-# Extract the decompressor before any partition writes.
+# Prefer the bundled zstd when runnable; fall back to recovery's own zstd
+# (e.g. when /dev is mounted noexec or the bundled binary lacks libraries).
 mkdir -p /dev/tmp/META-INF || abort "Unable to prepare decompressor directory"
-unzip -p "$ZIPFILE" "META-INF/zstd" > /dev/tmp/META-INF/zstd || abort "Unable to extract zstd"
-chmod 0755 /dev/tmp/META-INF/zstd || abort "Unable to prepare zstd"
+if package_has_file "META-INF/zstd"; then
+  if unzip -p "$ZIPFILE" "META-INF/zstd" > /dev/tmp/META-INF/zstd && chmod 0755 /dev/tmp/META-INF/zstd; then
+    if [ -x /dev/tmp/META-INF/zstd ] && /dev/tmp/META-INF/zstd --version >/dev/null 2>&1 < /dev/null; then
+      zstd_bin="/dev/tmp/META-INF/zstd"
+    fi
+  fi
+fi
+if [ -z "$zstd_bin" ] && command -v zstd >/dev/null 2>&1; then
+  zstd_bin="$(command -v zstd)"
+fi
+[ -n "$zstd_bin" ] || abort "Unable to prepare zstd"
 
 # Only older devices with LP5-specific XBL images need RAM-type detection.
 if package_has_file "firmware-update/xbl_lp5.img"; then
@@ -227,11 +241,19 @@ fi
 #REMAP_END
 
 # SET_ACTION_SLOT_A_BEGIN
+slot_switched=false
 if command -v bootctl >/dev/null 2>&1; then
-  bootctl set-active-boot-slot 0 >/dev/null 2>&1 || true
+  if bootctl set-active-boot-slot 0 >/dev/null 2>&1; then
+    slot_switched=true
+  fi
 fi
 if command -v twrp >/dev/null 2>&1; then
-  twrp set_active a >/dev/null 2>&1 || true
+  if twrp set_active a >/dev/null 2>&1; then
+    slot_switched=true
+  fi
+fi
+if [ "$slot_switched" != true ] && [ "$(getprop ro.boot.slot_suffix 2>/dev/null)" = "_b" ]; then
+  ui_print "! Warning: could not switch active slot to A automatically; set slot A before rebooting."
 fi
 # SET_ACTION_SLOT_A_END
 

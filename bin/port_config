@@ -18,8 +18,8 @@ super_extended=false
 
 pack_with_dsu=false
 
-# 打包方式: ota (默认，生成带 payload.bin 的 Recovery OTA 刷机包) 或 fastboot (生成带 super.zst 和 fastboot 刷机脚本的线刷包)
-# Packaging method: ota (default, recovery package with payload.bin) or fastboot (fastboot flashable package with super.zst and flash scripts)
+# 打包方式: ota (默认，生成带 payload.bin 的 Recovery OTA 刷机包)、fastboot (线刷包) 或 recovery_and_fastboot (双用 Recovery + Fastboot 刷机包，输出带 _HYBRID 后缀)
+# Packaging method: ota (default, recovery package with payload.bin), fastboot (fastboot package), or recovery_and_fastboot (recovery and fastboot flashable package with _HYBRID suffix)
 pack_method=ota
 
 # Concurrent partition packing: auto (up to 2, reduced on low-memory hosts),

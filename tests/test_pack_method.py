@@ -40,12 +40,15 @@ class PackMethodTests(unittest.TestCase):
 
             pack_method="${{PACK_METHOD:-$(port_config_get pack_method stock)}}"
             _norm_pack_method="$(printf '%s' "${{pack_method}}" | tr '[:upper:]' '[:lower:]')"
+            _norm_pack_method="$(printf '%s' "${{_norm_pack_method}}" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/[[:space:]+-]+/_/g')"
             if [[ "${{_norm_pack_method}}" == "fastboot" ]]; then
                 pack_method="fastboot"
+            elif [[ "${{_norm_pack_method}}" == "recovery_and_fastboot" || "${{_norm_pack_method}}" == "recovery_and_fastboot_flashable" || "${{_norm_pack_method}}" == "recovery_fastboot" || "${{_norm_pack_method}}" == "hybrid" ]]; then
+                pack_method="recovery_and_fastboot"
             elif [[ "${{_norm_pack_method}}" == "ota" || "${{_norm_pack_method}}" == "stock" ]]; then
                 pack_method="stock"
             else
-                error "pack_method 必须为 ota 或 fastboot"
+                error "pack_method 必须为 ota、fastboot 或 recovery_and_fastboot"
                 exit 2
             fi
             printf '%s' "${{pack_method}}"
@@ -95,6 +98,27 @@ class PackMethodTests(unittest.TestCase):
         ret, stdout, _ = self.resolve_pack_method(pack_method_env="OTA")
         self.assertEqual(ret, 0)
         self.assertEqual(stdout, "stock")
+
+    def test_recovery_and_fastboot_aliases_resolve_to_hybrid(self):
+        for value in (
+            "recovery_and_fastboot",
+            "recovery-and-fastboot",
+            "recovery_fastboot",
+            "hybrid",
+            "recovery and fastboot flashable",
+            "Recovery+Fastboot",
+        ):
+            with self.subTest(value=value):
+                ret, stdout, _ = self.resolve_pack_method(pack_method_env=value)
+                self.assertEqual(ret, 0)
+                self.assertEqual(stdout, "recovery_and_fastboot")
+
+    def test_port_sh_and_workflow_support_recovery_and_fastboot(self):
+        port_sh = (ROOT / "port.sh").read_text(encoding="utf-8")
+        workflow = (ROOT / ".github" / "workflows" / "port-rom.yml").read_text(encoding="utf-8")
+        self.assertIn("recovery_and_fastboot", port_sh)
+        self.assertIn('_out_suffix="_HYBRID"', port_sh)
+        self.assertIn("- recovery_and_fastboot", workflow)
 
     def test_invalid_pack_method_fails(self):
         ret, _, stderr = self.resolve_pack_method(pack_method_env="invalid_value")

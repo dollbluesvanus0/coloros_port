@@ -142,15 +142,20 @@ if [[ ! "${erofs_compression}" =~ ^[A-Za-z0-9,._-]+$ ]]; then
 fi
 export PORT_EROFS_COMPRESSION="${erofs_compression}"
 _norm_pack_method="$(printf '%s' "${pack_method}" | tr '[:upper:]' '[:lower:]')"
+_norm_pack_method="$(printf '%s' "${_norm_pack_method}" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/[[:space:]+-]+/_/g')"
 if [[ "${_norm_pack_method}" == "fastboot" ]]; then
     pack_method="fastboot"
     check unix2dos
     green "打包方式: Fastboot 线刷包" "Package format: Fastboot flashable package"
+elif [[ "${_norm_pack_method}" == "recovery_and_fastboot" || "${_norm_pack_method}" == "recovery_and_fastboot_flashable" || "${_norm_pack_method}" == "recovery_fastboot" || "${_norm_pack_method}" == "hybrid" ]]; then
+    pack_method="recovery_and_fastboot"
+    check unix2dos
+    green "打包方式: Recovery + Fastboot 双用刷机包" "Package format: Recovery and fastboot flashable package"
 elif [[ "${_norm_pack_method}" == "ota" || "${_norm_pack_method}" == "stock" ]]; then
     pack_method="stock"
     green "打包方式: OTA 升级包 (payload.bin)" "Package format: OTA update package (payload.bin)"
 else
-    error "pack_method 必须为 ota 或 fastboot" "pack_method must be ota or fastboot"
+    error "pack_method 必须为 ota、fastboot 或 recovery_and_fastboot" "pack_method must be ota, fastboot, or recovery_and_fastboot"
     exit 2
 fi
 ddr_type="$(port_config_get ddr_type '')"
@@ -3258,8 +3263,12 @@ else
     if [[ -n "${ksubootimg:-}" && -f "out/${os_type}_${rom_version}/${ksubootimg}" ]];then
         pack_type="ROOT_${pack_type}"
     fi
-    mv out/${os_type}_${rom_version}.zip out/${os_type}_${rom_version}_${hash}_${port_product_model}_${pack_timestamp}_${pack_type}.zip
+    _out_suffix=""
+    if [[ "${pack_method}" == "recovery_and_fastboot" ]]; then
+        _out_suffix="_HYBRID"
+    fi
+    mv out/${os_type}_${rom_version}.zip out/${os_type}_${rom_version}_${hash}_${port_product_model}_${pack_timestamp}_${pack_type}${_out_suffix}.zip
     green "移植完毕" "Porting completed"    
     green "输出包路径：" "Output: "
-    green "$(pwd)/out/${os_type}_${rom_version}_${hash}_${port_product_model}_${pack_timestamp}_${pack_type}.zip"
+    green "$(pwd)/out/${os_type}_${rom_version}_${hash}_${port_product_model}_${pack_timestamp}_${pack_type}${_out_suffix}.zip"
 fi

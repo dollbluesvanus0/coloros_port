@@ -27,12 +27,13 @@ on:
           - ubuntu-24.04
           - self-hosted
       pack_method:
-        description: Package format to build (ota for recovery payload.bin, fastboot for fastboot flashing scripts)
+        description: Package format to build (ota for recovery payload.bin, fastboot for fastboot scripts, recovery_and_fastboot for recovery and fastboot flashable hybrid zip)
         type: choice
         default: ota
         options:
           - ota
           - fastboot
+          - recovery_and_fastboot
       ota_pre_device:
         description: Optional pre-device override in OTA metadata (e.g. rmx3301 or RED8ACL1)
         required: false
@@ -95,8 +96,8 @@ jobs:
           if parts and not re.fullmatch(r'[A-Za-z0-9_]+(?:,[A-Za-z0-9_]+)*', parts):
               raise SystemExit('port_parts must be comma-separated partition names')
           pack_method = os.environ.get('PACK_METHOD_INPUT', 'ota').strip().lower()
-          if pack_method not in ('ota', 'fastboot'):
-              raise SystemExit('pack_method must be ota or fastboot')
+          if pack_method not in ('ota', 'fastboot', 'recovery_and_fastboot'):
+              raise SystemExit('pack_method must be ota, fastboot, or recovery_and_fastboot')
           PY
           test "$(uname -s)" = Linux
           test "$(uname -m)" = x86_64

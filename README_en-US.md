@@ -73,7 +73,7 @@ Key workflow inputs:
 
 - `base_rom_url` / `port_rom_url`: Base and donor ROM URLs or device codes.
 - `second_port_rom_url` / `port_parts`: Optional second donor ROM and comma-separated partition list.
-- `pack_method`: `ota` (default) or `fastboot`.
+- `pack_method`: `ota` (default), `fastboot`, or `recovery_and_fastboot` (hybrid recovery and fastboot flashable ZIP with `update-binary`, `super.zst`, and fastboot scripts, tagged `_HYBRID`).
 - `ota_pre_device`: Optional OTA `pre-device` override (e.g. `rmx3301` or `RED8ACL1`).
 - `enable_play_integrity_preset`: Stage `susfs4ksu` + `PlayIntegrityFork` preset (default: `true`).
 - `teesim_payload_url`: Optional HTTPS URL to a TEESimulator `payload.zip`.
