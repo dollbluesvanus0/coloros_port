@@ -126,3 +126,41 @@ class DebloatTests(unittest.TestCase):
         self.run_debloat()
         self.assertTrue(keep_sys_ext.exists())
         self.assertFalse(drop_sys_ext.exists())
+
+    def test_ota_card_and_romupdate_are_protected(self):
+        browser = self.put('my_stock/app/Browser/Browser.apk')
+        ota_sys_ext = self.put('system_ext/app/OTA/OTA.apk')
+        ota_my_stock = self.put('my_stock/app/OTA/OTA.apk')
+        romupdate_stock = self.put('my_stock/app/RomUpdate/RomUpdate.apk')
+        romupdate_product = self.put('product/app/RomUpdate/RomUpdate.apk')
+        cota = self.put('my_stock/priv-app/Cota/Cota.apk')
+
+        manifest = Path(self.temp.name) / 'protected.txt'
+        for protected_entry in (
+            'system_ext/app/OTA',
+            'my_stock/app/OTA',
+            'system_ext/app/ota/OTA.apk',
+            'my_stock/app/RomUpdate',
+            'product/app/RomUpdate',
+            'system_ext/app/*',
+            'system_ext/app/OT*',
+            'my_stock/app/Rom*',
+            'my_stock/app/[Oo][Tt][Aa]',
+        ):
+            with self.subTest(protected_entry=protected_entry):
+                manifest.write_text(f'my_stock/app/Browser\n{protected_entry}\n', encoding='utf-8')
+                with self.assertRaises(ValueError):
+                    self.run_debloat(manifest)
+                self.assertTrue(browser.exists())
+                self.assertTrue(ota_sys_ext.exists())
+                self.assertTrue(ota_my_stock.exists())
+                self.assertTrue(romupdate_stock.exists())
+                self.assertTrue(romupdate_product.exists())
+
+        manifest.write_text('my_stock/priv-app/Cota\n', encoding='utf-8')
+        removed = self.run_debloat(manifest)
+        self.assertEqual(removed, [str(Path('my_stock/priv-app/Cota'))])
+        self.assertFalse(cota.exists())
+        self.assertTrue(ota_sys_ext.exists())
+        self.assertTrue(romupdate_stock.exists())
+        self.assertTrue(romupdate_product.exists())

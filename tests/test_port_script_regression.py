@@ -164,6 +164,25 @@ class PortScriptStaticRegressionTests(unittest.TestCase):
             self.assertIn(script, script_checks_yml)
         self.assertIn('python3 -m unittest discover -s tests -v', script_checks_yml)
 
+    def test_ota_card_kept_and_guarded_in_port_sh(self):
+        self.assertIn('Keeping the donor OTA.apk unchanged', self.port_text)
+        self.assertIn("_donor_ota_card_apks=()", self.port_text)
+        self.assertIn("-name 'OTA.apk' -o -name 'RomUpdate.apk'", self.port_text)
+        self.assertIn('OTA card APK was removed before packing:', self.port_text)
+        debloat_pos = self.port_text.index('run_rom_ops debloat build/portrom/images bin/donor-debloat.txt')
+        snapshot_pos = self.port_text.index('_donor_ota_card_apks=()')
+        verify_pos = self.port_text.index('OTA card APK was removed before packing:')
+        pack_pos = self.port_text.index('port_pack_images ${super_list} || exit 1')
+        self.assertLess(snapshot_pos, debloat_pos)
+        self.assertLess(debloat_pos, verify_pos)
+        self.assertLess(verify_pos, pack_pos)
+
+        overlay_cleanup = self.port_text[
+            self.port_text.index('# Device overlays may reintroduce these apps after donor debloat.'):verify_pos
+        ]
+        self.assertNotIn('/OTA', overlay_cleanup)
+        self.assertNotIn('/RomUpdate', overlay_cleanup)
+
 
 @unittest.skipUnless(shutil.which('bash'), 'bash is not installed')
 class PortScriptShellBehaviorTests(unittest.TestCase):

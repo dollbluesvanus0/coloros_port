@@ -726,6 +726,11 @@ port_run_jobs "${_extract_jobs}" "${work_dir}/build/logs/extract-port" _port::ex
 }
 rm -rf config
 
+_donor_ota_card_apks=()
+while IFS= read -r -d '' _ota_card_apk; do
+    _donor_ota_card_apks+=("${_ota_card_apk}")
+done < <(find "${work_dir}/build/portrom/images" -type f \( -name 'OTA.apk' -o -name 'RomUpdate.apk' \) -print0 2>/dev/null)
+
 run_rom_ops debloat build/portrom/images bin/donor-debloat.txt
 _debloat_rc=$?
 if [[ ${_debloat_rc} -eq 127 ]]; then
@@ -2729,6 +2734,15 @@ _port::cleanup_device_props_and_features "${work_dir}/build/portrom/images" "${b
     error "设备属性/特性清理失败" "Failed to clean up stale device props/features"
     exit 1
 }
+# Verify the donor OTA card APKs were not removed by debloat or overlays.
+if [[ ${#_donor_ota_card_apks[@]} -gt 0 ]]; then
+    for _ota_card_apk in "${_donor_ota_card_apks[@]}"; do
+        if [[ ! -f "${_ota_card_apk}" ]]; then
+            error "OTA 卡片 APK 在打包前被移除: ${_ota_card_apk}" "OTA card APK was removed before packing: ${_ota_card_apk}"
+            exit 1
+        fi
+    done
+fi
 # The provider check must see the final partition contents after all overlays.
 python3 bin/webview_compat.py "${work_dir}/build/portrom/images" || exit 1
 green "开始打包镜像" "Packing img"

@@ -1,8 +1,16 @@
 #!/usr/bin/env python3
 """Remove explicitly listed donor paths without following escaping symlinks."""
 import argparse
+import fnmatch
 from pathlib import Path
 import shutil
+
+PROTECTED_DEBLOAT_NAMES = ('ota', 'ota.apk', 'romupdate', 'romupdate.apk')
+
+
+def _is_protected_component(component: str) -> bool:
+    comp_lower = component.lower()
+    return any(fnmatch.fnmatchcase(name, comp_lower) for name in PROTECTED_DEBLOAT_NAMES)
 
 
 def debloat(root: Path, manifest: Path) -> list[str]:
@@ -16,6 +24,8 @@ def debloat(root: Path, manifest: Path) -> list[str]:
         parts = pattern_path.parts
         if len(parts) < 2 or parts[0] not in ('my_product', 'my_stock', 'my_preload', 'my_region', 'system_ext', 'product') or '..' in parts or pattern_path.is_absolute() or pattern_path.drive:
             raise ValueError(f'Unsafe debloat path: {pattern}')
+        if any(_is_protected_component(part) for part in parts[1:]):
+            raise ValueError(f'Protected OTA debloat path: {pattern}')
         for path in root.glob(pattern):
             # Resolve the parent only: an escaping leaf symlink may be
             # unlinked safely, but an escaping ancestor must never be used.
