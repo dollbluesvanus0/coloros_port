@@ -470,7 +470,11 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             self.assertIn('write /dev/memcg/apps/memory.swappiness 60', rc_text)
             self.assertIn('write /dev/memcg/system/memory.swappiness 50', rc_text)
             self.assertIn('write /proc/sys/vm/swappiness 60', rc_text)
+            self.assertIn('write /sys/module/oplus_bsp_zram_opt/parameters/vm_swappiness 80', rc_text)
+            self.assertIn('write /sys/module/oplus_bsp_zram_opt/parameters/vm_swappiness_threshold1 60', rc_text)
+            self.assertIn('write /sys/module/oplus_bsp_zram_opt/parameters/vm_swappiness_threshold2 80', rc_text)
             self.assertIn('write /sys/block/dm-0/queue/read_ahead_kb 128', rc_text)
+            self.assertNotIn('dm-73', rc_text)
 
             tuning_sh = img / 'system_ext' / 'bin' / 'coloros_port_tuning.sh'
             self.assertTrue(tuning_sh.is_file())
@@ -494,9 +498,14 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
                 '/proc/sys/kernel/sched_schedstats 0',
                 '/dev/memcg/apps/memory.swappiness 60',
                 '/dev/memcg/system/memory.swappiness 50',
+                '/sys/module/oplus_bsp_zram_opt/parameters/vm_swappiness 80',
+                '/sys/module/oplus_bsp_zram_opt/parameters/vm_swappiness_threshold1 60',
+                '/sys/module/oplus_bsp_zram_opt/parameters/vm_swappiness_threshold2 80',
                 '/system/bin/setprop debug.sf.oplus_display_trace.enable 0',
+                'sub(/.*\\) /, "", s); split(s, f, " "); print f[17]',
             ):
                 self.assertIn(snippet, tuning_sh_text)
+            self.assertNotIn("awk '{print $19}'", tuning_sh_text)
             self.assertEqual(subprocess.run(['sh', '-n', str(tuning_sh)], check=False).returncode, 0)
 
             ui_sh = img / 'system_ext' / 'bin' / 'coloros_port_ui_dexopt.sh'
@@ -556,6 +565,183 @@ class PortScriptShellBehaviorTests(unittest.TestCase):
             self.assertNotIn('ra_kb=1024', pb_text)
             self.assertEqual(pb_text.count('ra_kb=128'), 3)
             self.assertEqual(pb_text.count('# coloros_port_io_tuning'), 1)
+            self.assertIn('grep -q ssg "$sdq/scheduler"', pb_text)
+            self.assertIn('echo ssg > "$sdq/scheduler"', pb_text)
+
+    def test_audit_device_cleanup_and_debloat_wiring(self):
+        port_text = PORT_SH.read_text(encoding='utf-8')
+        self.assertNotIn('"com.oplus.aiwriter.input_entrance_enabled^^args=\\"boolean:true\\""', port_text)
+        self.assertIn('if [[ "${PORT_KEEP_AIMEMORY:-false}" == "true" ]]; then\n            printf \'app_feature\\tcom.oplus.aimemory.mind_map_enable\\n\'', port_text)
+        for rel in (
+            'my_stock/priv-app/MyDevices',
+            'my_stock/priv-app/AccessoryFramework',
+            'my_stock/priv-app/UMS',
+            'my_stock/priv-app/SceneService',
+            'my_stock/app/ColorAccessibilityAssistant',
+            'my_stock/app/COSA',
+            'my_stock/app/AIWidgets',
+            'my_stock/app/AIWriter',
+            'my_stock/app/Karaoke',
+            'my_stock/app/OVoiceManagerSkillService',
+            'my_product/priv-app/OVoiceManagerService',
+            'my_stock/app/AIMemory',
+        ):
+            self.assertIn(rel, port_text)
+        self.assertIn('_port::cleanup_device_props_and_features', port_text)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            img = root / 'build' / 'portrom' / 'images'
+            ext_dir = img / 'my_product' / 'etc' / 'extension'
+            perm_dir = img / 'my_product' / 'etc' / 'permissions'
+            bruce_dir = img / 'my_product' / 'etc' / 'bruce'
+            ext_dir.mkdir(parents=True, exist_ok=True)
+            perm_dir.mkdir(parents=True, exist_ok=True)
+            bruce_dir.mkdir(parents=True, exist_ok=True)
+            (img / 'vendor' / 'bin').mkdir(parents=True, exist_ok=True)
+            (img / 'vendor' / 'bin' / 'init.kernel.post_boot-taro.sh').write_text('#!/vendor/bin/sh\n', encoding='utf-8')
+            (img / 'my_stock').mkdir(parents=True, exist_ok=True)
+
+            # Orphaned features + Iris features
+            bruce_xml = ext_dir / 'com.oplus.app-features-ext-bruce.xml'
+            bruce_xml.write_text(
+                '<extend_features>\n'
+                '  <app_feature name="com.oplus.aiwriter.input_entrance_enabled" args="boolean:true"/>\n'
+                '  <app_feature name="com.oplus.aimemory.mind_map_enable"/>\n'
+                '  <app_feature name="com.oplus.keep.feature"/>\n'
+                '</extend_features>\n',
+                encoding='utf-8',
+            )
+            disp_xml = perm_dir / 'oplus.product.display_features.xml'
+            disp_xml.write_text(
+                '<permissions>\n'
+                '  <!-- <oplus-feature name="pixelworks_x7_enable"/> -->\n'
+                '  <oplus-feature name="pixelworks_x7_enable"/>\n'
+                '  <oplus-feature name="pixelworks_x7_enable_v2"/>\n'
+                '  <oplus-feature name="game_color_plus_iris_sdr2hdr_support"/>\n'
+                '  <oplus-feature name="oplus.software.display.keep"/>\n'
+                '</permissions>\n',
+                encoding='utf-8',
+            )
+            my_prod = img / 'my_product' / 'build.prop'
+            my_prod.write_text(
+                'ro.build.version.oplusrom=V15.0.0\n'
+                'ro.build.version.oplusrom=V15.0.0\n'
+                'ro.vendor.dolby.model=PAFM00\n'
+                'ro.vendor.dolby.device=OP46C3\n'
+                'ro.oplus.system.camera.flashlight=com.oplus.motor.flashlight\n'
+                'ro.oplus.memc.support=1\n'
+                'ro.hardware.uwb_uci=SR100\n'
+                'ro.camera.privileged.3rdpartyApp=com.mediatek.expert.mtkcamhelper;com.aiunit.aon;\n'
+                'ro.test.first=one\n'
+                'ro.test.first=two\n'
+                'persist.test.last=old\n'
+                'persist.test.last=new\n'
+                'import /mnt/vendor/my_product/etc/bruce/build.prop\n',
+                encoding='utf-8',
+            )
+            (bruce_dir / 'build.prop').write_text(
+                'ro.build.version.oplusrom=V17.0.0\n'
+                'persist.sys.oplus.bt.cache_hcilog_mode=1\n'
+                'persist.sys.oplus.bt.diagnose_tool_on=true\n'
+                'ro.audio.asyncdump.support=1\n',
+                encoding='utf-8',
+            )
+            ven_prop = img / 'vendor' / 'build.prop'
+            ven_prop.write_text(
+                'debug.stagefright.c2inputsurface=-1\n'
+                'debug.stagefright.c2inputsurface=-1\n'
+                'ro.board.platform=taro\n',
+                encoding='utf-8',
+            )
+
+            # First verify non-GT2Pro device keeps Iris/PAFM00/UWB/MEMC untouched.
+            res_other = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                PORT_KEEP_AIMEMORY=false _port::cleanup_device_props_and_features "{img.as_posix()}" "OnePlus12" || exit 2
+                '''
+            )
+            self.assertEqual(res_other.returncode, 0, res_other.stdout + res_other.stderr)
+            self.assertEqual(disp_xml.read_text(encoding='utf-8').count('<oplus-feature name="pixelworks_x7_enable"/>'), 2)
+            self.assertIn('\nro.vendor.dolby.model=PAFM00\n', '\n' + my_prod.read_text(encoding='utf-8'))
+            self.assertIn('\nro.hardware.uwb_uci=SR100\n', '\n' + my_prod.read_text(encoding='utf-8'))
+            # Universal fixes still ran:
+            self.assertNotIn('aiwriter.input_entrance_enabled', bruce_xml.read_text(encoding='utf-8'))
+            self.assertNotIn('aimemory.mind_map_enable', bruce_xml.read_text(encoding='utf-8'))
+            self.assertIn('com.oplus.keep.feature', bruce_xml.read_text(encoding='utf-8'))
+            mp_other = my_prod.read_text(encoding='utf-8')
+            self.assertEqual(mp_other.count('ro.build.version.oplusrom=V17.0.0'), 1)
+            self.assertNotIn('V15.0.0', mp_other)
+            self.assertIn('ro.camera.privileged.3rdpartyApp=com.aiunit.aon;\n', mp_other)
+            self.assertNotIn('mtkcamhelper', mp_other)
+            self.assertIn('ro.test.first=one\n', mp_other)
+            self.assertNotIn('ro.test.first=two\n', mp_other)
+            self.assertIn('persist.test.last=new\n', mp_other)
+            self.assertNotIn('persist.test.last=old\n', mp_other)
+            self.assertEqual(ven_prop.read_text(encoding='utf-8').count('debug.stagefright.c2inputsurface=-1'), 1)
+
+            # Now run as RE547F: GT 2 Pro phantom hardware and Find X leftovers must be stripped.
+            res_re = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                PORT_KEEP_AIMEMORY=false _port::cleanup_device_props_and_features "{img.as_posix()}" "RE547F" || exit 2
+                PORT_DISABLE_PROP_TOOL=true PORT_LOGD_LITE=true _port::enforce_perf_props "{img.as_posix()}" || exit 3
+                '''
+            )
+            self.assertEqual(res_re.returncode, 0, res_re.stdout + res_re.stderr)
+            disp_after = disp_xml.read_text(encoding='utf-8')
+            self.assertIn('<!-- <oplus-feature name="pixelworks_x7_enable"/> -->', disp_after)
+            self.assertEqual(disp_after.count('name="pixelworks_x7_enable"'), 1)
+            self.assertIn('pixelworks_x7_enable_v2', disp_after)
+            self.assertNotIn('game_color_plus_iris_sdr2hdr_support', disp_after)
+            self.assertIn('oplus.software.display.keep', disp_after)
+            mp_after = my_prod.read_text(encoding='utf-8')
+            self.assertIn('#ro.vendor.dolby.model=PAFM00', mp_after)
+            self.assertIn('#ro.vendor.dolby.device=OP46C3', mp_after)
+            self.assertIn('#ro.oplus.system.camera.flashlight=com.oplus.motor.flashlight', mp_after)
+            self.assertIn('#ro.oplus.memc.support=1', mp_after)
+            self.assertIn('#ro.hardware.uwb_uci=SR100', mp_after)
+            bruce_after = (bruce_dir / 'build.prop').read_text(encoding='utf-8')
+            self.assertIn('persist.sys.oplus.bt.cache_hcilog_mode=0', bruce_after)
+            self.assertIn('persist.sys.oplus.bt.diagnose_tool_on=false', bruce_after)
+            self.assertIn('ro.audio.asyncdump.support=0', bruce_after)
+
+            # Verify stale OplusLauncher/oat is preserved by stage_kernelsu_data_installer
+            # and purged only when ui_boot_dexopt=true.
+            (img / 'system_ext' / 'etc').mkdir(parents=True, exist_ok=True)
+            (img / 'config').mkdir(parents=True, exist_ok=True)
+            (img / 'config' / 'system_ext_file_contexts').write_text('', encoding='utf-8')
+            (img / 'config' / 'system_ext_fs_config').write_text('', encoding='utf-8')
+            launcher_dir = img / 'system_ext' / 'priv-app' / 'OplusLauncher'
+            (launcher_dir / 'oat' / 'arm64').mkdir(parents=True, exist_ok=True)
+            (launcher_dir / 'OplusLauncher.apk').write_bytes(b'apk')
+            (launcher_dir / 'oat' / 'arm64' / 'OplusLauncher.odex').write_bytes(b'stale')
+            res_ksu = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                _port::stage_kernelsu_data_installer "{img.as_posix()}" "true" || exit 2
+                '''
+            )
+            self.assertEqual(res_ksu.returncode, 0, res_ksu.stdout + res_ksu.stderr)
+            self.assertTrue((launcher_dir / 'oat' / 'arm64' / 'OplusLauncher.odex').is_file())
+            res_opt = self.run_bash(
+                f'''
+                source "{FUNCTIONS_SH.as_posix()}" || exit 1
+                PORT_DISABLE_PROP_TOOL=true PORT_UI_BOOT_DEXOPT=true _port::stage_ui_boot_dexopt "{img.as_posix()}" || exit 2
+                '''
+            )
+            self.assertEqual(res_opt.returncode, 0, res_opt.stdout + res_opt.stderr)
+            self.assertFalse((launcher_dir / 'oat').exists())
+
+            # Test set_exact_nice awk parsing when comm contains spaces and parentheses.
+            stat_line = '4285 (Render Thread (1)) R 100 4285 4285 0 -1 4194560 1 0 0 0 10 20 0 0 16 -4 1 0 100 100 10\n'
+            res_awk = self.run_bash(
+                f'''
+                printf '%s' '{stat_line}' | awk '{{s=$0; sub(/.*\\) /, "", s); split(s, f, " "); print f[17]}}'
+                '''
+            )
+            self.assertEqual(res_awk.stdout.strip(), '-4')
 
     def test_restore_stock_oplus_camera_purges_donor_and_restores_stock(self):
         with tempfile.TemporaryDirectory() as td:

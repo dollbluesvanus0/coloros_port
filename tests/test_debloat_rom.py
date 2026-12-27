@@ -95,6 +95,18 @@ class DebloatTests(unittest.TestCase):
             'my_stock/app/DigitalWellBeing',
             'my_stock/priv-app/GlobalSearch',
             'my_stock/priv-app/LockAssistant',
+            'my_stock/priv-app/MyDevices',
+            'my_stock/priv-app/AccessoryFramework',
+            'my_stock/priv-app/UMS',
+            'my_stock/priv-app/SceneService',
+            'my_stock/app/Karaoke',
+            'my_stock/app/AIMemory',
+            'my_stock/app/AIWidgets',
+            'my_stock/app/AIWriter',
+            'my_stock/app/OVoiceManagerSkillService',
+            'my_product/priv-app/OVoiceManagerService',
+            'my_stock/app/ColorAccessibilityAssistant',
+            'my_stock/app/COSA',
         ):
             self.assertIn(expected, manifest_text)
         self.assertFalse(any('commin' in line for line in manifest_text))
