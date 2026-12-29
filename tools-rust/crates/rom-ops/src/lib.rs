@@ -20,6 +20,7 @@ const VBMETA_FLAGS_OFFSET: u64 = 123;
 const VBMETA_FLAGS_DISABLE: u8 = 0x03;
 
 const ALLOWED_DEBLOAT_ROOTS: &[&str] = &["my_product", "my_stock", "my_preload", "my_region", "system_ext", "product"];
+const PROTECTED_DEBLOAT_NAMES: &[&str] = &["ota", "ota.apk", "romupdate", "romupdate.apk"];
 
 #[derive(Debug, Parser)]
 #[command(
@@ -233,6 +234,15 @@ fn validate_debloat_pattern(pattern: &str) -> Result<Vec<String>> {
     }
     if parts.len() < 2 || !ALLOWED_DEBLOAT_ROOTS.contains(&parts[0].as_str()) {
         bail!("Unsafe debloat path: {pattern}");
+    }
+    for comp in &parts[1..] {
+        let comp_lower = comp.to_ascii_lowercase();
+        if PROTECTED_DEBLOAT_NAMES
+            .iter()
+            .any(|protected| glob_match_component(&comp_lower, protected))
+        {
+            bail!("Protected OTA debloat path: {pattern}");
+        }
     }
     Ok(parts)
 }
@@ -584,6 +594,36 @@ mod tests {
         fs::write(&bad_manifest, "my_stock/app/Browser\n../outside\n").unwrap();
         assert!(debloat_rom(&images, &bad_manifest).is_err());
         assert!(keep_target.exists());
+
+        // Protected OTA card and RomUpdate paths must fail BEFORE deleting anything,
+        // while similarly named entries like Cota remain removable.
+        let ota_apk = put("system_ext/app/OTA/OTA.apk");
+        let romupdate_apk = put("my_stock/app/RomUpdate/RomUpdate.apk");
+        let cota_apk = put("my_stock/priv-app/Cota/Cota.apk");
+        for protected_entry in [
+            "system_ext/app/OTA",
+            "system_ext/app/OTA/OTA.apk",
+            "my_stock/app/RomUpdate",
+            "product/app/RomUpdate",
+            "system_ext/app/*",
+        ] {
+            let pm = td.path().join("protected.txt");
+            fs::write(&pm, format!("my_stock/app/Browser\n{protected_entry}\n")).unwrap();
+            assert!(
+                debloat_rom(&images, &pm).is_err(),
+                "expected protected path rejection for {protected_entry}"
+            );
+            assert!(keep_target.exists());
+            assert!(ota_apk.exists());
+            assert!(romupdate_apk.exists());
+        }
+        let cota_manifest = td.path().join("cota.txt");
+        fs::write(&cota_manifest, "my_stock/priv-app/Cota\n").unwrap();
+        let removed_cota = debloat_rom(&images, &cota_manifest).unwrap();
+        assert_eq!(removed_cota, vec!["my_stock/priv-app/Cota"]);
+        assert!(!cota_apk.exists());
+        assert!(ota_apk.exists());
+        assert!(romupdate_apk.exists());
     }
 
     #[cfg(unix)]

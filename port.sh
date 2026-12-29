@@ -726,6 +726,11 @@ port_run_jobs "${_extract_jobs}" "${work_dir}/build/logs/extract-port" _port::ex
 }
 rm -rf config
 
+_donor_ota_card_apks=()
+while IFS= read -r -d '' _ota_card_apk; do
+    _donor_ota_card_apks+=("${_ota_card_apk}")
+done < <(find "${work_dir}/build/portrom/images" -type f \( -name 'OTA.apk' -o -name 'RomUpdate.apk' \) -print0 2>/dev/null)
+
 run_rom_ops debloat build/portrom/images bin/donor-debloat.txt
 _debloat_rc=$?
 if [[ ${_debloat_rc} -eq 127 ]]; then
@@ -1492,14 +1497,18 @@ EOF
         remove_prop_v2 "ro.vendor.radio.noril"
         remove_prop_v2 "ro.radio.noril"
     fi
-    run_xml_tool add-features --port-dir build/portrom/images/my_product/etc --stdin <<'EOF'
-app_feature	com.android.launcher.TASKBAR_ENABLE
-app_feature	com.oplus.aimemory.mind_map_enable
-permission_feature	oplus.software.ai_key_multi_enable
-EOF
+    {
+        printf 'app_feature\tcom.android.launcher.TASKBAR_ENABLE\n'
+        if [[ "${PORT_KEEP_AIMEMORY:-false}" == "true" ]]; then
+            printf 'app_feature\tcom.oplus.aimemory.mind_map_enable\n'
+        fi
+        printf 'permission_feature\toplus.software.ai_key_multi_enable\n'
+    } | run_xml_tool add-features --port-dir build/portrom/images/my_product/etc --stdin
     if [[ $? -eq 127 ]]; then
         add_feature_v2 app_feature "com.android.launcher.TASKBAR_ENABLE"
-        add_feature_v2 app_feature "com.oplus.aimemory.mind_map_enable"
+        if [[ "${PORT_KEEP_AIMEMORY:-false}" == "true" ]]; then
+            add_feature_v2 app_feature "com.oplus.aimemory.mind_map_enable"
+        fi
         add_feature_v2 permission_feature "oplus.software.ai_key_multi_enable"
     fi
     remove_feature "oplus.hardware.type.tablet"
@@ -1783,7 +1792,6 @@ app_features=(
     "com.oplus.systemui.panoramic_aod_all_day.enable^^args=\"boolean:true\""
     "oplus_keyguard_panoramic_aod_all_day_support^^args=\"boolean:true\""
     "com.oplus.securityguard.sample.feature_enable^安全管家相关^args=\"boolean:true\""
-    "com.oplus.aiwriter.input_entrance_enabled^^args=\"boolean:true\""
     "com.oplus.persona.card_datamining_support^^args=\"boolean:true\""
     "os.graphic.gallery.collage.livephoto^^args=\"boolean:true\""
     "com.android.systemui.qs_deform_enable^^args=\"boolean:true\""
@@ -2696,14 +2704,45 @@ rm -rf -- \
     "${work_dir}/build/portrom/images/product/priv-app/UMS" \
     "${work_dir}/build/portrom/images/product/priv-app/SceneService" \
     "${work_dir}/build/portrom/images/product/app/ColorAccessibilityAssistant" \
-    "${work_dir}/build/portrom/images/product/app/COSA" || exit 1
+    "${work_dir}/build/portrom/images/product/app/COSA" \
+    "${work_dir}/build/portrom/images/product/app/AIWidgets" \
+    "${work_dir}/build/portrom/images/product/app/AIWriter" \
+    "${work_dir}/build/portrom/images/product/app/Karaoke" \
+    "${work_dir}/build/portrom/images/product/app/OVoiceManagerSkillService" \
+    "${work_dir}/build/portrom/images/product/priv-app/OVoiceManagerService" \
+    "${work_dir}/build/portrom/images/my_stock/priv-app/MyDevices" \
+    "${work_dir}/build/portrom/images/my_stock/priv-app/AccessoryFramework" \
+    "${work_dir}/build/portrom/images/my_stock/priv-app/UMS" \
+    "${work_dir}/build/portrom/images/my_stock/priv-app/SceneService" \
+    "${work_dir}/build/portrom/images/my_stock/app/ColorAccessibilityAssistant" \
+    "${work_dir}/build/portrom/images/my_stock/app/COSA" \
+    "${work_dir}/build/portrom/images/my_stock/app/AIWidgets" \
+    "${work_dir}/build/portrom/images/my_stock/app/AIWriter" \
+    "${work_dir}/build/portrom/images/my_stock/app/Karaoke" \
+    "${work_dir}/build/portrom/images/my_stock/app/OVoiceManagerSkillService" \
+    "${work_dir}/build/portrom/images/my_product/priv-app/OVoiceManagerService" || exit 1
 if [[ "${PORT_KEEP_AIMEMORY:-false}" != "true" ]]; then
-    rm -rf -- "${work_dir}/build/portrom/images/product/app/AIMemory" || exit 1
+    rm -rf -- \
+        "${work_dir}/build/portrom/images/product/app/AIMemory" \
+        "${work_dir}/build/portrom/images/my_stock/app/AIMemory" || exit 1
 fi
 port_apply_bluetooth_display_overrides "${work_dir}/build/portrom/images" || {
     error "蓝牙/显示属性更新失败" "Failed to apply Bluetooth/display overrides"
     exit 1
 }
+_port::cleanup_device_props_and_features "${work_dir}/build/portrom/images" "${base_product_device:-}" || {
+    error "设备属性/特性清理失败" "Failed to clean up stale device props/features"
+    exit 1
+}
+# Verify the donor OTA card APKs were not removed by debloat or overlays.
+if [[ ${#_donor_ota_card_apks[@]} -gt 0 ]]; then
+    for _ota_card_apk in "${_donor_ota_card_apks[@]}"; do
+        if [[ ! -f "${_ota_card_apk}" ]]; then
+            error "OTA 卡片 APK 在打包前被移除: ${_ota_card_apk}" "OTA card APK was removed before packing: ${_ota_card_apk}"
+            exit 1
+        fi
+    done
+fi
 # The provider check must see the final partition contents after all overlays.
 python3 bin/webview_compat.py "${work_dir}/build/portrom/images" || exit 1
 green "开始打包镜像" "Packing img"

@@ -339,6 +339,227 @@ PY
     fi
 }
 
+_port::cleanup_device_props_and_features() {
+    local images="$1"
+    local device="${2:-}"
+    local keep_aimemory="${PORT_KEEP_AIMEMORY:-false}"
+    [[ -d "${images}" ]] || return 0
+    python3 - "${images}" "${device}" "${keep_aimemory}" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+images = Path(sys.argv[1])
+device = sys.argv[2].strip()
+keep_aimemory = sys.argv[3].strip().lower() == 'true'
+
+gt2pro_devices = {'RE547F', 'RED8ACL1', 'RMX3300', 'RMX3301', 'ferrarri', 'ferrari'}
+is_gt2pro = device in gt2pro_devices
+
+force_sync_keys = (
+    'ro.build.version.oplusrom',
+    'ro.build.version.oplusrom.display',
+    'ro.build.version.oplusrom.confidential',
+    'ro.build.version.realmeui',
+)
+
+
+def read_lines(path: Path) -> tuple[list[str], str]:
+    raw = path.read_bytes().decode('utf-8', errors='surrogateescape')
+    eol = '\r\n' if '\r\n' in raw else '\n'
+    return raw.splitlines(), eol
+
+
+def write_lines(path: Path, lines: list[str], eol: str) -> None:
+    content = eol.join(lines) + (eol if lines else '')
+    path.write_bytes(content.encode('utf-8', errors='surrogateescape'))
+
+
+def prop_kv(line: str) -> tuple[str, str] | None:
+    stripped = line.strip()
+    if not stripped or stripped.startswith('#') or stripped.startswith('import ') or '=' not in line:
+        return None
+    key, value = line.split('=', 1)
+    key = key.strip()
+    if not key or ' ' in key:
+        return None
+    return key, value
+
+
+def remove_xml_features(xml_path: Path, names: set[str]) -> bool:
+    if not names or not xml_path.is_file():
+        return False
+    original = xml_path.read_text(encoding='utf-8', errors='surrogateescape')
+    updated = original
+    for name in sorted(names):
+        escaped = re.escape(name)
+        pattern = re.compile(
+            r'(<!--.*?-->)|[ \t]*<([A-Za-z0-9_.:-]+)\b[^>]*\bname\s*=\s*(["\'])' + escaped + r'\3[^>]*?(?:/>|>.*?</\2\s*>)[ \t]*\r?\n?',
+            re.DOTALL,
+        )
+        updated = pattern.sub(lambda m: m.group(1) if m.group(1) is not None else '', updated)
+    if updated != original:
+        xml_path.write_text(updated, encoding='utf-8', errors='surrogateescape')
+        return True
+    return False
+
+
+# 1. Remove orphaned app features whose APKs were debloated.
+features_to_drop: set[str] = set()
+aiwriter_exists = any(
+    (images / part / 'app' / 'AIWriter').exists()
+    for part in ('my_stock', 'my_product', 'product')
+)
+if not aiwriter_exists:
+    features_to_drop.add('com.oplus.aiwriter.input_entrance_enabled')
+
+aimemory_exists = any(
+    (images / part / 'app' / 'AIMemory').exists()
+    for part in ('my_stock', 'my_product', 'product')
+)
+if not keep_aimemory and not aimemory_exists:
+    features_to_drop.add('com.oplus.aimemory.mind_map_enable')
+
+if features_to_drop:
+    for subdir in ('my_product/etc/extension', 'my_product/etc/permissions'):
+        xml_dir = images / subdir
+        if xml_dir.is_dir():
+            for xml_file in sorted(xml_dir.glob('*.xml')):
+                remove_xml_features(xml_file, features_to_drop)
+
+# 2. On GT 2 Pro (RE547F family), remove phantom Pixelworks Iris X7 display features.
+if is_gt2pro:
+    iris_features = {'pixelworks_x7_enable', 'game_color_plus_iris_sdr2hdr_support'}
+    for rel in (
+        'my_product/etc/permissions/oplus.product.display_features.xml',
+        'my_product/etc/permissions/oplus.product.feature_multimedia_unique.xml',
+    ):
+        remove_xml_features(images / rel, iris_features)
+
+# 3. Sync forced Oplus ROM version keys from bruce/build.prop into my_product/build.prop
+#    so stale base versions (e.g. V15.0.0) do not win under ro.* first-write-wins.
+my_prod_prop = images / 'my_product' / 'build.prop'
+bruce_prop = images / 'my_product' / 'etc' / 'bruce' / 'build.prop'
+forced_vals: dict[str, str] = {}
+if bruce_prop.is_file():
+    b_lines, _ = read_lines(bruce_prop)
+    for line in b_lines:
+        kv = prop_kv(line)
+        if kv and kv[0] in force_sync_keys and kv[1].strip():
+            forced_vals[kv[0]] = kv[1].strip()
+
+if my_prod_prop.is_file() and forced_vals:
+    mp_lines, mp_eol = read_lines(my_prod_prop)
+    changed = False
+    for i, line in enumerate(mp_lines):
+        kv = prop_kv(line)
+        if kv and kv[0] in forced_vals and kv[1] != forced_vals[kv[0]]:
+            mp_lines[i] = f'{kv[0]}={forced_vals[kv[0]]}'
+            changed = True
+    if changed:
+        write_lines(my_prod_prop, mp_lines, mp_eol)
+
+# 4. Comment phantom hardware and stale Find X leftovers on GT 2 Pro only.
+if is_gt2pro:
+    comment_always = {'ro.oplus.memc.support', 'ro.hardware.uwb_uci'}
+    comment_exact = {
+        'ro.vendor.dolby.model': 'PAFM00',
+        'ro.vendor.dolby.device': 'OP46C3',
+        'ro.oplus.system.camera.flashlight': 'com.oplus.motor.flashlight',
+    }
+    for rel in (
+        'my_product/build.prop',
+        'my_product/etc/bruce/build.prop',
+        'vendor/build.prop',
+    ):
+        pf = images / rel
+        if not pf.is_file():
+            continue
+        lines, eol = read_lines(pf)
+        changed = False
+        for i, line in enumerate(lines):
+            kv = prop_kv(line)
+            if not kv:
+                continue
+            k, v = kv
+            if k in comment_always or (k in comment_exact and v.strip() == comment_exact[k]):
+                lines[i] = '#' + line
+                changed = True
+        if changed:
+            write_lines(pf, lines, eol)
+
+# 5. Strip MediaTek camera helper leftover on Qualcomm bases while preserving other entries.
+vendor_prop = images / 'vendor' / 'build.prop'
+is_qcom = is_gt2pro or any((images / 'vendor' / 'bin').glob('init.kernel.post_boot-*.sh'))
+if not is_qcom and vendor_prop.is_file():
+    v_lines, _ = read_lines(vendor_prop)
+    for line in v_lines:
+        kv = prop_kv(line)
+        if kv and kv[0] == 'ro.board.platform':
+            plat = kv[1].strip().lower()
+            if plat in {'taro', 'waipio', 'lahaina', 'kona', 'kalama', 'pineapple'} or plat.startswith('sm'):
+                is_qcom = True
+            break
+
+if is_qcom:
+    for rel in ('my_product/build.prop', 'my_stock/build.prop'):
+        pf = images / rel
+        if not pf.is_file():
+            continue
+        lines, eol = read_lines(pf)
+        changed = False
+        for i, line in enumerate(lines):
+            kv = prop_kv(line)
+            if not kv or kv[0] != 'ro.camera.privileged.3rdpartyApp':
+                continue
+            raw_val = kv[1]
+            if 'com.mediatek.expert.mtkcamhelper' not in raw_val:
+                continue
+            trailing_semi = raw_val.endswith(';')
+            parts = [p for p in raw_val.split(';') if p and p != 'com.mediatek.expert.mtkcamhelper']
+            new_val = ';'.join(parts) + (';' if trailing_semi and parts else '')
+            lines[i] = f'{kv[0]}={new_val}'
+            changed = True
+        if changed:
+            write_lines(pf, lines, eol)
+
+# 6. Deduplicate active property keys while preserving Android runtime precedence
+#    (ro.* is first-write-wins; mutable properties are last-write-wins).
+for rel in ('my_product/build.prop', 'vendor/build.prop'):
+    pf = images / rel
+    if not pf.is_file():
+        continue
+    lines, eol = read_lines(pf)
+    seen_ro: set[str] = set()
+    last_non_ro: dict[str, int] = {}
+    for i, line in enumerate(lines):
+        kv = prop_kv(line)
+        if kv and not kv[0].startswith('ro.'):
+            last_non_ro[kv[0]] = i
+    out: list[str] = []
+    changed = False
+    for i, line in enumerate(lines):
+        kv = prop_kv(line)
+        if not kv:
+            out.append(line)
+            continue
+        key = kv[0]
+        if key.startswith('ro.'):
+            if key in seen_ro:
+                changed = True
+                continue
+            seen_ro.add(key)
+            out.append(line)
+        else:
+            if last_non_ro[key] != i:
+                changed = True
+                continue
+            out.append(line)
+    if changed:
+        write_lines(pf, out, eol)
+PY
+}
+
 # Define color output function
 error() {
     [[ -n "${PORT_LOG_FILE:-}" ]] && printf '[%s] [ERR] %s\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "$*" >> "${PORT_LOG_FILE}" 2>/dev/null
@@ -4790,6 +5011,14 @@ _port::enforce_perf_props() {
                 printf 'set-existing ro.logd.log.load.on=0\n'
                 printf 'set-existing persist.logd.flowctrl.on=0\n'
                 printf 'set-existing ro.logd.flowctrl.on=0\n'
+                printf 'set-existing persist.sys.oplus.bt.cache_hcilog_mode=0\n'
+                printf 'set-existing persist.sys.oplus.bt.cache_hcilog_allow_all_devices=0\n'
+                printf 'set-existing persist.sys.oplus.bt.diagnose_tool_on=false\n'
+                printf 'set-existing persist.sys.oplus.bt.switch_log.enable=false\n'
+                printf 'set-existing persist.vendor.service.bt.iot.enablelogging=false\n'
+                printf 'set-existing persist.vendor.bt.iotinfo.report.enable=false\n'
+                printf 'set-existing persist.bt.iot.enablelogging=false\n'
+                printf 'set-existing ro.audio.asyncdump.support=0\n'
             fi
         } | run_prop_tool batch-dir --dir "${image_root}" --name "${prop_name}" --stdin
         local rc=$?
@@ -4815,6 +5044,14 @@ _port::enforce_perf_props() {
                         -e 's|^ro\.logd\.log\.load\.on=.*|ro.logd.log.load.on=0|' \
                         -e 's|^persist\.logd\.flowctrl\.on=.*|persist.logd.flowctrl.on=0|' \
                         -e 's|^ro\.logd\.flowctrl\.on=.*|ro.logd.flowctrl.on=0|' \
+                        -e 's|^persist\.sys\.oplus\.bt\.cache_hcilog_mode=.*|persist.sys.oplus.bt.cache_hcilog_mode=0|' \
+                        -e 's|^persist\.sys\.oplus\.bt\.cache_hcilog_allow_all_devices=.*|persist.sys.oplus.bt.cache_hcilog_allow_all_devices=0|' \
+                        -e 's|^persist\.sys\.oplus\.bt\.diagnose_tool_on=.*|persist.sys.oplus.bt.diagnose_tool_on=false|' \
+                        -e 's|^persist\.sys\.oplus\.bt\.switch_log\.enable=.*|persist.sys.oplus.bt.switch_log.enable=false|' \
+                        -e 's|^persist\.vendor\.service\.bt\.iot\.enablelogging=.*|persist.vendor.service.bt.iot.enablelogging=false|' \
+                        -e 's|^persist\.vendor\.bt\.iotinfo\.report\.enable=.*|persist.vendor.bt.iotinfo.report.enable=false|' \
+                        -e 's|^persist\.bt\.iot\.enablelogging=.*|persist.bt.iot.enablelogging=false|' \
+                        -e 's|^ro\.audio\.asyncdump\.support=.*|ro.audio.asyncdump.support=0|' \
                         "${pf}" || return 1
                 fi
             done < <(find "${image_root}" -type f -name "${prop_name}" -print0 2>/dev/null)
@@ -4942,6 +5179,13 @@ EOF
 
     _port::register_system_ext_entry "${image_root}" "${sh_rel}" "u:object_r:system_file:s0" 0 2000 0755
     _port::register_system_ext_entry "${image_root}" "${rc_rel}" "u:object_r:system_file:s0" 0 0 0644
+
+    # Since coloros_port_ui_dexopt compiles OplusLauncher to speed in /data/dalvik-cache,
+    # purge its stale prebuilt oat directory to reclaim system_ext space.
+    local launcher_apk="${image_root}/system_ext/priv-app/OplusLauncher/OplusLauncher.apk"
+    if [[ -f "${launcher_apk}" ]]; then
+        _port::purge_stale_oat "${launcher_apk}"
+    fi
 }
 
 _port::stage_rom_optimizations() {
@@ -4967,7 +5211,7 @@ _port::stage_rom_optimizations() {
             local _ol_region="cn"
             [[ "${regionmark:-CN}" != "CN" ]] && _ol_region="global"
             if python3 "${work_dir}/bin/optimize_launcher.py" "${_ol_apk}" -o "${_ol_tmp}" --region "${_ol_region}"; then
-                mv -f -- "${_ol_tmp}" "${_ol_apk}" || return 1
+                _port::install_patched_artifact move "${_ol_tmp}" "${_ol_apk}" || return 1
                 green "优化 OplusLauncher.apk 完成" "Optimized OplusLauncher.apk (region=${_ol_region})"
             else
                 rm -f -- "${_ol_tmp}"
@@ -4982,7 +5226,7 @@ _port::stage_rom_optimizations() {
         if [[ -f "${_su_apk}" ]]; then
             local _su_tmp="${_su_apk}.opt.tmp"
             if python3 "${work_dir}/bin/optimize_systemui.py" "${_su_apk}" -o "${_su_tmp}"; then
-                mv -f -- "${_su_tmp}" "${_su_apk}" || return 1
+                _port::install_patched_artifact move "${_su_tmp}" "${_su_apk}" || return 1
                 green "优化 SystemUI.apk 完成" "Optimized SystemUI.apk (16KB .so aligned)"
             else
                 rm -f -- "${_su_tmp}"
@@ -5042,6 +5286,10 @@ apply_tuning() {
 
     # VM & scheduler sysctls
     write_val /proc/sys/vm/swappiness 60
+    # Align oplus_bsp_zram_opt overrides (defaults: 200 / th1=70 / th2=90 on RMX3300).
+    write_val /sys/module/oplus_bsp_zram_opt/parameters/vm_swappiness 80
+    write_val /sys/module/oplus_bsp_zram_opt/parameters/vm_swappiness_threshold1 60
+    write_val /sys/module/oplus_bsp_zram_opt/parameters/vm_swappiness_threshold2 80
     write_val /proc/sys/vm/page-cluster 0
     write_val /proc/sys/vm/vfs_cache_pressure 80
     write_val /proc/sys/vm/dirty_background_ratio 5
@@ -5071,13 +5319,18 @@ apply_tuning() {
 
     # Place com.android.systemui in /dev/cpuctl/systemui (uclamp.min=15) instead of leaving it
     # stuck in /foreground (uclamp.min=5), and boost its UI/RenderThread/wmshell nice values.
+    # Note: Android's OomAdjuster/AMS may later move SystemUI back to /top-app or reset nice;
+    # per-task uclampset -m 154 preserves the latency floor across cgroup moves.
     sysui_pid="$(pidof com.android.systemui 2>/dev/null || true)"
     if [ -n "${sysui_pid}" ]; then
         write_val /dev/cpuctl/systemui/cgroup.procs "${sysui_pid}"
         set_exact_nice() {
             local tid="$1" target="$2" cur delta
-            cur="$(awk '{print $19}' "/proc/${sysui_pid}/task/${tid}/stat" 2>/dev/null || true)"
-            [ -n "${cur}" ] || return 0
+            # Parse past the last ')' in /proc/.../stat so comm names containing spaces do not shift field indices.
+            cur="$(awk '{s=$0; sub(/.*\) /, "", s); split(s, f, " "); print f[17]}' "/proc/${sysui_pid}/task/${tid}/stat" 2>/dev/null || true)"
+            case "${cur}" in
+                ''|*[!0-9-]*) return 0 ;;
+            esac
             delta=$((target - cur))
             [ "${delta}" -ne 0 ] && renice -n "${delta}" -p "${tid}" >/dev/null 2>&1 || true
         }
@@ -5123,6 +5376,9 @@ on property:sys.boot_completed=1
     write /dev/memcg/apps/memory.swappiness 60
     write /dev/memcg/system/memory.swappiness 50
     write /proc/sys/vm/swappiness 60
+    write /sys/module/oplus_bsp_zram_opt/parameters/vm_swappiness 80
+    write /sys/module/oplus_bsp_zram_opt/parameters/vm_swappiness_threshold1 60
+    write /sys/module/oplus_bsp_zram_opt/parameters/vm_swappiness_threshold2 80
     write /proc/sys/vm/vfs_cache_pressure 80
     write /proc/sys/vm/page-cluster 0
     write /proc/sys/vm/dirty_background_ratio 5
@@ -5160,7 +5416,6 @@ on property:sys.boot_completed=1
     write /sys/block/dm-15/queue/read_ahead_kb 128
     write /sys/block/dm-16/queue/read_ahead_kb 128
     write /sys/block/dm-17/queue/read_ahead_kb 128
-    write /sys/block/dm-73/queue/read_ahead_kb 128
     setprop debug.sf.oplus_display_trace.enable 0
     setprop persist.sys.oplus.iconsurface_reuse true
     setprop debug.launcher.jank_tracker false
@@ -5201,7 +5456,11 @@ EOF
                 print "    for sdq in /sys/block/sd*/queue; do"
                 print "        [ -d \"$sdq\" ] || continue"
                 print "        echo 128 > \"$sdq/read_ahead_kb\" 2>/dev/null"
-                print "        echo none > \"$sdq/scheduler\" 2>/dev/null || echo mq-deadline > \"$sdq/scheduler\" 2>/dev/null"
+                print "        if [ -f \"$sdq/scheduler\" ] && grep -q ssg \"$sdq/scheduler\" 2>/dev/null; then"
+                print "            echo ssg > \"$sdq/scheduler\" 2>/dev/null"
+                print "        else"
+                print "            echo none > \"$sdq/scheduler\" 2>/dev/null || echo mq-deadline > \"$sdq/scheduler\" 2>/dev/null"
+                print "        fi"
                 print "        echo 0 > \"$sdq/iostats\" 2>/dev/null"
                 print "    done"
                 print "    [ -w /proc/sys/vm/watermark_scale_factor ] && echo 10 > /proc/sys/vm/watermark_scale_factor 2>/dev/null"

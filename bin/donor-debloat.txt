@@ -1,4 +1,6 @@
 # Donor-only removal before device/base replacements. Paths relative to images/.
+# Keep OTA (OTA.apk) and RomUpdate so the About Device OTA update card stays intact;
+# bin/debloat_rom.py and rom-ops reject manifest entries targeting them.
 my_preload/del-app
 my_stock/priv-app/OplusGames
 my_stock/del-app/KeKeUserCenterMember
@@ -152,3 +154,15 @@ product/priv-app/OVoiceManagerService
 product/priv-app/SceneService
 product/app/ColorAccessibilityAssistant
 product/app/COSA
+my_stock/priv-app/MyDevices
+my_stock/priv-app/AccessoryFramework
+my_stock/priv-app/UMS
+my_stock/priv-app/SceneService
+my_stock/app/Karaoke
+my_stock/app/AIMemory
+my_stock/app/AIWidgets
+my_stock/app/AIWriter
+my_stock/app/OVoiceManagerSkillService
+my_product/priv-app/OVoiceManagerService
+my_stock/app/ColorAccessibilityAssistant
+my_stock/app/COSA
