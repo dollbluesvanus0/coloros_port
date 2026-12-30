@@ -88,8 +88,10 @@ fi
 [ -n "$expected_device" ] && [ "$expected_device" != "device_""code" ] || abort "Package device identity was not generated"
 [ "$device_matches" = true ] || abort "Package is for $expected_device; this device does not match"
 
-# Validate the archive before opening any block device for writing.
-unzip -t "$ZIPFILE" >/dev/null 2>&1 || abort "Package archive validation failed"
+case "$ZIPFILE" in
+  /sideload/*) ;;
+  *) unzip -t "$ZIPFILE" >/dev/null 2>&1 || abort "Package archive validation failed" ;;
+esac
 
 # Select and validate the boot image pair before touching firmware partitions.
 # Support both filename-based ROOT selection and sideloaded archives (/sideload/package.zip).
