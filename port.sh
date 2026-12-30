@@ -2745,6 +2745,9 @@ if [[ ${#_donor_ota_card_apks[@]} -gt 0 ]]; then
 fi
 # The provider check must see the final partition contents after all overlays.
 python3 bin/webview_compat.py "${work_dir}/build/portrom/images" || exit 1
+# Disable mismatched ISubsysRadio AIDL proxy transactions when the donor
+# system_ext ABI differs from the base ODM vendor.oplus.hardware.subsys_radio.
+python3 bin/patch_subsys_radio.py "${work_dir}/build/portrom/images" || exit 1
 green "开始打包镜像" "Packing img"
 port_pack_images ${super_list} || exit 1
 
