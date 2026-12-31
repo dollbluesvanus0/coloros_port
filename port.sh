@@ -2748,6 +2748,16 @@ python3 bin/webview_compat.py "${work_dir}/build/portrom/images" || exit 1
 # Disable mismatched ISubsysRadio AIDL proxy transactions when the donor
 # system_ext ABI differs from the base ODM vendor.oplus.hardware.subsys_radio.
 python3 bin/patch_subsys_radio.py "${work_dir}/build/portrom/images" || exit 1
+# Enable native CamX/SendExtCamCmd multi-level torch strength on RE547F ColorOS 17
+# (stock DualTorchCurrent = 195 mA total split 50/50 across torch_0 and torch_3).
+if [[ "${base_product_device}" == "RE547F" ]] && [[ "${port_android_version}" == 17 ]]; then
+    python3 bin/patch_torch_strength.py \
+        --lib "${work_dir}/build/portrom/images/system/system/lib64/libcameraservice.so" \
+        --camera-config "${work_dir}/build/portrom/images/odm/etc/camera/CameraHWConfiguration.config" \
+        --max-level 4 \
+        --default-level 2 \
+        --currents "30; 70; 130; 195" || exit 1
+fi
 green "开始打包镜像" "Packing img"
 port_pack_images ${super_list} || exit 1
 
